@@ -7,9 +7,62 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { execFile } from 'node:child_process';
 import { FFMPEG } from '@frametell/engine/tools/bins.mjs';
-import { directChild, mediaDuration, scriptData } from './narrate.js';
+import { directChild, mediaDuration, narrate, scriptData } from './narrate.js';
+import { cosyVoice2Tts } from './tts.js';
 
 const tmp = (p: string) => fs.mkdtempSync(path.join(os.tmpdir(), p));
+
+test('CosyVoice2 narrates individual cues, reuses unchanged WAVs, and times from sample counts', async () => {
+  const calls: unknown[] = [];
+  const server = http.createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    calls.push({ url: req.url, token: req.headers.authorization, body });
+    const bytes = (body.text === '第一句。' ? 18_003 : 30_009) * 2;
+    const audio = Buffer.alloc(44 + bytes);
+    audio.write('RIFF', 0); audio.writeUInt32LE(36 + bytes, 4); audio.write('WAVEfmt ', 8);
+    audio.writeUInt32LE(16, 16); audio.writeUInt16LE(1, 20); audio.writeUInt16LE(1, 22);
+    audio.writeUInt32LE(24_000, 24); audio.writeUInt32LE(48_000, 28); audio.writeUInt16LE(2, 32);
+    audio.writeUInt16LE(16, 34); audio.write('data', 36); audio.writeUInt32LE(bytes, 40);
+    res.writeHead(200, { 'Content-Type': 'audio/wav' }).end(audio);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const dir = tmp('ft-cosyvoice2-');
+  try {
+    const writeScript = (last: string) => {
+      const script = { META: { lang: 'zh', voice: { speaker: 'mandarin' } }, PAGES: [{ id: 'p01', cues: ['第一句。', { t: '第二句。', say: last, solo: { rate: -10 } }] }] };
+      fs.writeFileSync(path.join(dir, 'script.js'), `globalThis.SCRIPT = ${JSON.stringify(script)};`);
+    };
+    writeScript('另一种读法。');
+    fs.mkdirSync(path.join(dir, 'audio'));
+    const tts = cosyVoice2Tts(`http://127.0.0.1:${(server.address() as AddressInfo).port}/voice/`, 'test-token');
+    const files = {
+      read: (root: string, rel: string) => fs.readFileSync(path.join(root, rel)),
+      write: (root: string, rel: string, data: Uint8Array | string) => fs.writeFileSync(path.join(root, rel), data),
+    };
+    const options = { tts, child: directChild, files };
+    assert.equal((await narrate(dir, options)).synthesized, 2);
+    const voiceCode = fs.readFileSync(path.join(dir, 'voice.js'), 'utf8');
+    const manifest = JSON.parse(voiceCode.split('SCRIPT.VOICE = ')[1].trim().slice(0, -1));
+    const [first, second] = manifest.pages[0];
+    assert.equal(manifest.provider, 'cosyvoice2');
+    assert.deepEqual(first, { t: '第一句。', f: first.f, d: 18_003 / 24_000 });
+    assert.deepEqual(second, { t: '第二句。', f: second.f, d: 30_009 / 24_000 });
+    assert.equal(fs.statSync(path.join(dir, first.f)).size, 44 + 18_003 * 2);
+    assert.deepEqual(calls, [
+      { url: '/voice/synthesize', token: 'Bearer test-token', body: { text: '第一句。', voice: 'mandarin', speed: 1 } },
+      { url: '/voice/synthesize', token: 'Bearer test-token', body: { text: '另一种读法。', voice: 'mandarin', speed: 0.9 } },
+    ]);
+    assert.equal((await narrate(dir, options)).synthesized, 0);
+    writeScript('改过的读法。');
+    assert.equal((await narrate(dir, options)).synthesized, 1);
+    assert.equal(calls.length, 3);
+  } finally {
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('script.js is read as data by a child process: code in it that reaches for its process never reaches this one', async () => {
   const dir = tmp('ft-scriptdata-');

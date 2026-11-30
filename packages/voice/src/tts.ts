@@ -1,5 +1,5 @@
-// Text-to-speech providers. Each returns the audio (mp3) and per-word timestamps (Chinese: one entry per character),
-// which narrate() uses to cut a page-long utterance back into cues and to place words on the timeline.
+// Text-to-speech providers. Providers with word timings return page-long MP3s that narrate() cuts into cues.
+// CosyVoice2 returns one PCM WAV per cue with no word timings.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,15 +20,19 @@ export interface SynthOptions {
   signal?: AbortSignal;
 }
 
+export type VoiceProviderId = 'volcengine' | 'elevenlabs' | 'cosyvoice2';
+
 export interface TtsProvider {
-  readonly id: 'volcengine' | 'elevenlabs';
+  readonly id: VoiceProviderId;
+  /** One utterance per cue, returned as a PCM WAV. The whole clip supplies the cue's timing. */
+  readonly granularity?: 'cue';
   synth(text: string, opts: SynthOptions): Promise<SynthResult>;
 }
 
 async function retry<T>(fn: () => Promise<T>, tries = 4): Promise<T> {
   let last: unknown;
   for (let i = 0; i < tries; i++) {
-    try { return await fn(); } catch (e) { last = e; if ((e as Error).name === 'AbortError' || e instanceof Mismatch) break; await new Promise((r) => setTimeout(r, 1500 * (i + 1))); }
+    try { return await fn(); } catch (e) { last = e; if ((e as Error).name === 'AbortError' || e instanceof PermanentTtsError || i === tries - 1) break; await new Promise((r) => setTimeout(r, 1500 * (i + 1))); }
   }
   throw last;
 }
@@ -43,8 +47,10 @@ function deadline(stop: AbortSignal | undefined, ms = 90_000): AbortSignal {
   return stop ? AbortSignal.any([stop, timeout]) : timeout;
 }
 
+class PermanentTtsError extends Error {}
+
 /** The voice is not one this resource serves (or not one the account has): the next resource may serve it. */
-class Mismatch extends Error {}
+class Mismatch extends PermanentTtsError {}
 
 /**
  * The resources a Volcengine voice may belong to, the likeliest first: TTS 2.0 presets (…_uranus_bigtts), TTS 1.0
@@ -144,7 +150,59 @@ export function elevenLabsTts(apiKey: string, model = 'eleven_v4_turbo', endpoin
   };
 }
 
+/** Duration for a complete PCM WAV, from its data chunk and sample format. */
+export function pcmWavDuration(audio: Buffer): number | undefined {
+  if (audio.length < 12 || audio.toString('latin1', 0, 4) !== 'RIFF' || audio.toString('latin1', 8, 12) !== 'WAVE') return;
+  const end = audio.readUInt32LE(4) + 8;
+  if (end > audio.length) return;
+  let sampleRate = 0, blockAlign = 0, dataBytes = 0;
+  for (let offset = 12; offset + 8 <= end;) {
+    const chunk = audio.toString('latin1', offset, offset + 4);
+    const size = audio.readUInt32LE(offset + 4);
+    const start = offset + 8;
+    if (start + size > end) return;
+    if (chunk === 'fmt ') {
+      if (size < 16 || audio.readUInt16LE(start) !== 1) return;
+      sampleRate = audio.readUInt32LE(start + 4);
+      blockAlign = audio.readUInt16LE(start + 12);
+      if (audio.readUInt16LE(start + 14) !== 16 || blockAlign !== 2 * audio.readUInt16LE(start + 2)) return;
+    }
+    if (chunk === 'data') dataBytes = size;
+    offset = start + size + (size % 2);
+  }
+  if (sampleRate && blockAlign && dataBytes && dataBytes % blockAlign === 0) return dataBytes / (sampleRate * blockAlign);
+}
+
+export function cosyVoice2Tts(baseUrl: string, token?: string): TtsProvider {
+  const url = `${baseUrl.replace(/\/+$/, '')}/synthesize`;
+  return {
+    id: 'cosyvoice2',
+    granularity: 'cue',
+    synth: (text, o) => retry(async () => {
+      o.signal?.throwIfAborted();
+      const speed = Math.min(1.2, Math.max(0.7, 1 + (o.rate ?? 0) / 100));
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'audio/wav', ...(token && { Authorization: `Bearer ${token}` }) },
+        body: JSON.stringify({ text, voice: o.voice, speed }),
+        redirect: 'error',
+        signal: deadline(o.signal),
+      });
+      if (!res.ok) {
+        const detail = `CosyVoice2 TTS ${res.status}: ${(await res.text()).slice(0, 200)}`;
+        if (res.status < 500 && res.status !== 429) throw new PermanentTtsError(detail);
+        throw new Error(detail);
+      }
+      const audio = Buffer.from(await res.arrayBuffer());
+      if (!pcmWavDuration(audio)) throw new PermanentTtsError('CosyVoice2 returned no valid PCM WAV audio');
+      return { audio, words: [] };
+    }, 2),
+  };
+}
+
 export interface Voice { provider: TtsProvider['id']; id: string; name: string; gender?: 'female' | 'male'; lang?: string; /** a hosted sample (ElevenLabs) */ previewUrl?: string; /** added by the user by its id (「我的音色」) */ mine?: boolean }
+
+export const COSYVOICE2_VOICE = { provider: 'cosyvoice2', id: 'mandarin', name: 'CosyVoice2 普通话', lang: 'zh' } as const satisfies Voice;
 
 /**
  * Volcengine preset narrators (TTS 2.0), chosen for explainers: the four flagship voices, then narrators and

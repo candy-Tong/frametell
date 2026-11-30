@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { ENGINE_DIR } from '@frametell/engine/tools/project.mjs';
 import { canvas, PORTRAIT_STAGE as PS } from '@frametell/engine/tools/canvas.mjs';
 import { Type } from 'typebox';
+import type { VoiceProviderId } from '@frametell/voice';
 import type { PageTiming, Storyboard, LintIssue } from './project.js';
 import type { AnswerTool } from './runtime/types.js';
 
@@ -95,7 +96,7 @@ export function canvasSection(portrait: boolean | undefined, who: 'planner' | 'a
 export type Lang = string;
 /** `langAuto`: the film's language is not chosen: the planner takes the language of the user's request (their topic,
  *  notes, material), `lang` only when that can't be told */
-export interface Brief { topic?: string; audience?: string; durationSec: number; notes?: string; lang?: Lang; langAuto?: boolean; replyLang?: Lang; voice?: 'volcengine' | 'elevenlabs'; preferences?: string; styleNotes?: string; brand?: BrandBrief; portrait?: boolean }
+export interface Brief { topic?: string; audience?: string; durationSec: number; notes?: string; lang?: Lang; langAuto?: boolean; replyLang?: Lang; voice?: VoiceProviderId; preferences?: string; styleNotes?: string; brand?: BrandBrief; portrait?: boolean }
 
 /** a language tag as a film may carry it: 'es', 'pt-BR', 'zh-Hant'; anything else (a name, a sentence) is not one */
 export function langTag(v: unknown): Lang | undefined {

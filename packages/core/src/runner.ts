@@ -6,11 +6,12 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { createProject, linkProject } from '@frametell/engine/tools/project.mjs';
 import { createCatalog } from '@frametell/models';
-import { ELEVENLABS_DEFAULT_VOICES, VOLCENGINE_VOICES, elevenLabsTts, volcengineTts } from '@frametell/voice';
+import { COSYVOICE2_VOICE, ELEVENLABS_DEFAULT_VOICES, VOLCENGINE_VOICES } from '@frametell/voice';
 import { createWeb, langTag, gatewayDecider, openaiImages, userAssets, Director, findSources, hasSources, offlineWeb, openProjectFile, piRuntime, Project, readFd, writeIn, type AgentRuntime, type CreditFacts, type DirectorOptions, type MessageRoute, type Renderer, type StudioEvent, type Storyboard, type UserRef } from '@frametell/agent';
 import type { Config, ConfigStore } from './config.js';
 import { prepareMaterials } from './materials.js';
 import { applyProxy } from './net.js';
+import { voiceConnections, voiceService } from './voice.js';
 import { withRefs } from './refs.js';
 import type { LoggedEvent, ProjectMeta, ProjectSummary, RunStatus } from './types.js';
 import { resolveLocale, tr } from './i18n.js';
@@ -150,7 +151,7 @@ export function researchPlan(meta: ProjectMeta, cfg: Config, reach: ResearchReac
 type Model = { runtime: AgentRuntime; prices: Prices };
 /** the director's runtime, the pages' and the reviewer's when the film uses other models, and the research's when it has any */
 async function buildRuntime(meta: ProjectMeta, cfg: Config, research?: boolean): Promise<Model & { pages?: Model; reviewer?: Model; research?: Model }> {
-  applyProxy(cfg.proxy);
+  applyProxy(cfg.proxy, cfg.cosyvoice2?.baseUrl);
   // the user's own base URL per provider and the model ids they typed in are applied by the catalog
   // only the film's own providers' lists: every keyed provider's took seconds (12 s seen), and one that hangs held the
   // run from starting
@@ -196,10 +197,7 @@ async function buildRuntime(meta: ProjectMeta, cfg: Config, research?: boolean):
 
 /** the film's narrator as the director takes it; no tts when the film has no voice, or its service has no key */
 function voiceFor(meta: ProjectMeta, cfg: Config) {
-  const key = meta.voice?.provider === 'elevenlabs' ? cfg.tts.elevenlabs : cfg.tts.volcengine;
-  const tts = meta.voice && key ? (meta.voice.provider === 'elevenlabs'
-    ? elevenLabsTts(key, undefined, { baseUrl: cfg.ttsBaseUrls?.elevenlabs })
-    : volcengineTts(key, { baseUrl: cfg.ttsBaseUrls?.volcengine })) : undefined;
+  const tts = meta.voice && voiceService(cfg, meta.voice.provider);
   const voice = meta.voice && tts ? { speaker: meta.voice.id, rate: 0, instruction: '像跟朋友分享一个实用的发现，语气轻松、真诚、自然，有轻重缓急' } : undefined;
   return { tts, voice, provider: voice && meta.voice?.provider };
 }
@@ -394,23 +392,23 @@ class Runner {
     } catch {}
   }
 
-  /** Who narrates which language: Chinese is Volcengine's, every other language (English too) ElevenLabs' (v4 Turbo
-   *  speaks 94). A film whose language turns out other than its voice's service (the user wrote in it, or asked for it)
-   *  takes a narrator of the same gender from the right one, when that service is connected, and says so. Only when the
-   *  language changes, so a voice the user picks afterwards stays theirs */
+  /** On a language change, find a connected narrator for that language. Keep a selected Chinese service for Chinese. */
   private fitVoice(lang: string) {
     const meta = readMetaAt(this.dir), cfg = this.config.load({ project: this.id });
-    const want = /^zh(-|$)/.test(lang) ? 'volcengine' : 'elevenlabs';
-    if (!meta.voice || meta.voice.provider === want || !(want === 'elevenlabs' ? cfg.tts.elevenlabs : cfg.tts.volcengine)) return;
+    if (!meta.voice) return;
+    const chinese = /^zh(-|$)/.test(lang);
+    const connected = voiceConnections(cfg);
+    const want = chinese ? connected.volcengine ? 'volcengine' : 'cosyvoice2' : 'elevenlabs';
+    if (meta.voice.provider === want || (chinese && meta.voice.provider === 'cosyvoice2' && connected.cosyvoice2) || !connected[want]) return;
     const gender = [...VOLCENGINE_VOICES, ...ELEVENLABS_DEFAULT_VOICES].find((v) => v.id === meta.voice!.id)?.gender;
     // a narrator of that gender: George or Sarah at ElevenLabs, 渊博小叔 or Vivi at Volcengine
     const ids = want === 'elevenlabs' ? { male: 'JBFqnCBsd6RMkjVDRZzb', female: 'EXAVITQu4vr4xnSDxMaL' } : { male: 'zh_male_yuanboxiaoshu_uranus_bigtts', female: 'zh_female_vv_uranus_bigtts' };
-    const list = want === 'elevenlabs' ? ELEVENLABS_DEFAULT_VOICES : VOLCENGINE_VOICES;
+    const list = want === 'elevenlabs' ? ELEVENLABS_DEFAULT_VOICES : want === 'cosyvoice2' ? [COSYVOICE2_VOICE] : VOLCENGINE_VOICES;
     const pick = list.find((v) => v.id === ids[gender === 'female' ? 'female' : 'male']) ?? list[0];
     if (!pick) return;
     const name = pick.name.split(' - ')[0];
     const called = (l: string) => { try { return new Intl.DisplayNames([l], { type: 'language' }).of(lang) ?? lang; } catch { return lang; } };
-    const service = want === 'elevenlabs' ? 'ElevenLabs' : this.tr('火山引擎', 'Volcengine');
+    const service = want === 'elevenlabs' ? 'ElevenLabs' : want === 'cosyvoice2' ? 'CosyVoice2' : this.tr('火山引擎', 'Volcengine');
     this.emit({ type: 'note', text: this.tr(`这部片子是${called('zh')}，改用${service}的「${name}」来配音`, `This film is in ${called('en')}: ${name} from ${service} narrates it.`) });
     this.switchVoice({ kind: 'voice', label: name, provider: want, id: pick.id, name });
   }
@@ -486,7 +484,7 @@ class Runner {
   }
 
   /** build the director and run `task` with it: one run at a time, across processes; the outcome is always logged */
-  private async launch(task: (d: Director) => Promise<unknown>, o: { exporting?: boolean } = {}) {
+  private async launch(task: (d: Director) => Promise<unknown>, o: { exporting?: boolean; voiceOnly?: boolean } = {}) {
     if (this.status === 'running' || this.halted) return;
     const other = heldElsewhere(this.dir);
     if (other) { this.emit({ type: 'error', message: this.tr(`这个项目正在另一个帧言窗口里制作（进程 ${other}），请在那里继续`, `This project is being made in another Frametell window (process ${other}). Continue there.`) }); return; }
@@ -514,12 +512,10 @@ class Runner {
       // reported but does not stop the run
       const { files } = await prepareMaterials(path.join(dir, 'materials'), (meta.lang ?? 'zh') === 'zh' ? 'zh' : 'en');
       for (const f of files) if (f.kind === 'document' && !f.parsedTo) this.emit({ type: 'error', message: this.tr(`资料 ${f.name} 读不了：${f.warning}`, `Couldn't read ${f.name}: ${f.warning}`) });
-      // an export reads nothing new
-      const plan = o.exporting ? undefined : researchPlan(meta, cfg, this.reach);
-      // an export draws the film the pages already are: it needs no model, so one that is gone (its provider removed, its
-      // key deleted) must not hold it; a model that is asked for anyway says why it can't answer
+      const plan = o.exporting || o.voiceOnly ? undefined : researchPlan(meta, cfg, this.reach);
+      // Existing films can be exported or narrated again without a director model.
       const { runtime, prices, pages, reviewer, research } = await buildRuntime(meta, cfg, !!plan).catch((e: Error) => {
-        if (!o.exporting) throw e;
+        if (!o.exporting && !o.voiceOnly) throw e;
         const [provider, ...id] = meta.model.split('/');
         const none: AgentRuntime = { id: 'pi', model: { provider, id: id.join('/') }, open: async () => { throw e; } };
         return { runtime: none, prices: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, currency: 'USD' } as Prices, pages: undefined, reviewer: undefined, research: undefined };
@@ -548,7 +544,7 @@ class Runner {
     const next = () => {
       const w = o.exporting ? this.afterExport.splice(0) : [], revoice = this.revoiceAfter, lines = this.relinesAfter;
       this.revoiceAfter = false; this.relinesAfter = false;
-      if (revoice || lines || w.length) void this.launch((d) => (revoice || lines ? d.revoice(lines) : Promise.resolve()).then(() => (w.length ? d.revise(w.join('\n')) : undefined)));
+      if (revoice || lines || w.length) void this.launch((d) => (revoice || lines ? d.revoice(lines) : Promise.resolve()).then(() => (w.length ? d.revise(w.join('\n')) : undefined)), { voiceOnly: !w.length });
     };
     task(director).finally(() => { release(); this.director = undefined; this.exporting = false; })
       .then(() => { this.status = 'done'; writeMeta(this.dir, readMetaAt(this.dir)); next(); })
@@ -686,7 +682,7 @@ class Runner {
     }
     if (this.status === 'done' || this.stateStage() === 'done') {
       this.emit({ type: 'note', text: this.tr('台词改好了，把改过的页重新配音，画面不用重画', 'Lines changed: narrating those pages again; the pictures stay as they are.') });
-      void this.launch((d) => d.revoice(true).then(() => (then ? d.revise(then) : undefined)));
+      void this.launch((d) => d.revoice(true).then(() => (then ? d.revise(then) : undefined)), { voiceOnly: !then });
       return true;
     }
     this.emit({ type: 'note', text: this.tr('台词改好了，继续制作时会用新台词配音', 'Lines changed. The narration will use them when work resumes.') });
@@ -702,14 +698,18 @@ class Runner {
     const meta = readMetaAt(this.dir), cfg = this.config.load({ project: this.id });
     const name = v.name || v.id;
     // the same voice again: nothing to do, unless the narration on disk is still another's (a switch cut short)
-    let spoken: string | undefined;
-    try { spoken = /"speaker":"([^"]*)"/.exec(fs.readFileSync(path.join(this.dir, 'voice.js'), 'utf8'))?.[1]; } catch { /* not narrated yet */ }
-    if (meta.voice?.provider === v.provider && meta.voice.id === v.id && (!spoken || spoken === v.id || this.director)) {
+    let manifest = '';
+    try { manifest = fs.readFileSync(path.join(this.dir, 'voice.js'), 'utf8'); } catch { /* not narrated yet */ }
+    const spoken = /"speaker"\s*:\s*"([^"]*)"/.exec(manifest)?.[1];
+    const service = /"provider"\s*:\s*"([^"]*)"/.exec(manifest)?.[1];
+    const matchingAudio = spoken === v.id && (!service || service === v.provider);
+    if (meta.voice?.provider === v.provider && meta.voice.id === v.id && (!spoken || matchingAudio || this.director)) {
       this.emit({ type: 'note', text: this.tr(`这部片子用的已经是「${name}」了`, `This film already uses ${name}.`) });
       return false;
     }
-    if (!(v.provider === 'elevenlabs' ? cfg.tts.elevenlabs : cfg.tts.volcengine)) {
-      this.emit({ type: 'error', message: this.tr(`「${name}」需要先在设置里连接${v.provider === 'elevenlabs' ? ' ElevenLabs' : '火山引擎'}`, `${name} needs ${v.provider === 'elevenlabs' ? 'ElevenLabs' : 'Volcengine'} connected in Settings first.`) });
+    if (!voiceConnections(cfg)[v.provider]) {
+      const service = v.provider === 'elevenlabs' ? 'ElevenLabs' : v.provider === 'cosyvoice2' ? 'CosyVoice2' : this.tr('火山引擎', 'Volcengine');
+      this.emit({ type: 'error', message: this.tr(`「${name}」需要先在设置里连接 ${service}`, `${name} needs ${service} connected in Settings first.`) });
       return false;
     }
     meta.voice = { provider: v.provider, id: v.id, name };
@@ -743,7 +743,7 @@ class Runner {
     }
     if (this.status === 'done' || stage === 'done') {
       this.emit({ type: 'note', text: this.tr(`用「${name}」把整部片子重新配一遍，画面不用重画`, `Narrating the whole film again with ${name}; the pictures stay as they are.`) });
-      void this.launch((d) => d.revoice().then(() => (then ? d.revise(then) : undefined)));
+      void this.launch((d) => d.revoice().then(() => (then ? d.revise(then) : undefined)), { voiceOnly: !then });
       return true;
     }
     this.emit({ type: 'note', text: early ? this.tr(`好，配音会用「${name}」`, `OK, the narration will use ${name}.`) : this.tr(`好，继续制作时先用「${name}」重新配音`, `OK. When work resumes, I’ll narrate it again with ${name} first.`) });

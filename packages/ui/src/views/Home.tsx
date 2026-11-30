@@ -8,7 +8,7 @@ import { useCredits } from '../components/Credits';
 import { ModelPicker } from '../components/ModelPicker';
 import { ProjectList } from '../components/ProjectList';
 import { StylePicker } from '../components/StylePicker';
-import { VoicePicker } from '../components/VoicePicker';
+import { VoicePicker, speaksLanguage, unconfiguredVoiceProviders, voiceKey, voiceProviderName } from '../components/VoicePicker';
 import { AssetStrip, prepareAssets, type PendingAsset } from './Assets';
 import { ASSET_ACCEPT, ASSET_MAX_COUNT, isAssetFile, refuse } from '../lib/assets';
 
@@ -75,18 +75,18 @@ export function Home({ openSettings, prefsStamp }: { openSettings: (section?: st
   const pagesOwn = !!pagesId && pagesId !== modelId;
   const styleId = style ?? settings.data?.defaults.style ?? 'warm-story';
   const filmLang = lang ?? locale;
-  // only voices that speak the film's language: Volcengine's are Chinese voices (lang 'zh'), so an English film (the
-  // default in English) never offers them; ElevenLabs' speak many (no lang). Hosted: only the voices the service can use
-  const voiceList = (voices.data?.voices || []).filter((v) => (!v.lang || v.lang === filmLang) && (!hosted || voices.data?.configured[v.provider]));
-  // the saved default, unless it doesn't speak the film's language (an ElevenLabs default for a Chinese film, on a
-  // service whose default is English): then the first voice made for that language
-  const saved = voiceList.find((v) => v.id === settings.data?.defaults.voice?.id);
-  const defaultVoice = (saved && (saved.lang === filmLang || !voiceList.some((v) => v.lang === filmLang)) ? saved : voiceList.find((v) => v.lang === filmLang) ?? saved) ?? voiceList[0];
-  // no voice to offer means none; until the list loads, undefined (the server's default)
-  const voiceId = voice !== undefined ? voice : voices.data ? defaultVoice?.id ?? null : undefined;
-  const picked = voiceList.find((v) => v.id === voiceId);
-  // a voice of a service with no key can be heard, not used: the film would come out silent
-  const voiceNoKey = !!picked && voices.data?.configured[picked.provider] === false;
+  const voiceView = voices.data;
+  const voiceList = (voiceView?.voices ?? []).filter((v) => speaksLanguage(v, filmLang) && (!hosted || voiceView?.configured[v.provider]));
+  const candidates = voiceView?.configured.cosyvoice2 ? voiceList.filter((v) => voiceView.configured[v.provider]) : voiceList;
+  const preferred = settings.data?.defaults.voice;
+  const saved = preferred && candidates.find((v) => voiceKey(v) === voiceKey(preferred));
+  // Prefer a voice made for this language over a multilingual default.
+  const languageMatch = candidates.find((v) => v.lang === filmLang);
+  const defaultVoice = saved?.lang === filmLang ? saved : languageMatch ?? saved ?? candidates[0];
+  const picked = voice === null ? undefined : voiceList.find((v) => voiceKey(v) === voice) ?? defaultVoice;
+  // While the voice list loads, leave the choice to the server.
+  const voiceSelection = picked ? voiceKey(picked) : voice === null || voiceView ? null : undefined;
+  const voiceUnavailable = !!picked && !voiceView?.configured[picked.provider];
   // pictures alone say what is seen, not what the film is about: a sentence or a document is still needed
   const hasInput = !!topic.trim() || files.length > 0;
   const onlyAssets = !hasInput && assets.length > 0;
@@ -95,7 +95,7 @@ export function Home({ openSettings, prefsStamp }: { openSettings: (section?: st
   const canSearch = !!settings.data?.search?.provider;
   const webOn = web ?? !files.length;
   // waits the moment it takes to make the assets' small copies
-  const ready = hasInput && !!modelId && !voiceNoKey && !busy && !lockedStyle(styleId) && assets.every((a) => a.preview);
+  const ready = hasInput && !!modelId && !voiceUnavailable && !busy && !lockedStyle(styleId) && assets.every((a) => a.preview);
   /** documents become chips, pictures assets: whichever way they came in */
   const add = (list: FileList | null) => {
     if (!list) return;
@@ -121,12 +121,11 @@ export function Home({ openSettings, prefsStamp }: { openSettings: (section?: st
     if (!ready) return;
     setBusy(true); setError(undefined);
     try {
-      const v = voiceList.find((x) => x.id === voiceId);
       // the two models are remembered for the next film
       if (!hosted && (modelId !== settings.data?.defaults.model || (pagesOwn ? pagesId : '') !== (savedPages ?? ''))) {
         await client.updateSettings({ defaults: { model: modelId, pageModel: pagesOwn ? pagesId : '' } }).catch(() => {});
       }
-      const p = await client.createProject({ durationSec: duration, lang: filmLang, ...(portrait ? { portrait: true } : {}), style: styleId, model: modelId, pageModel: pagesOwn ? pagesId : '', notes: topic.trim() || undefined, research: canSearch ? webOn : undefined, voice: v ? { provider: v.provider, id: v.id, name: v.name } : voiceId === null ? null : undefined }, files,
+      const p = await client.createProject({ durationSec: duration, lang: filmLang, ...(portrait ? { portrait: true } : {}), style: styleId, model: modelId, pageModel: pagesOwn ? pagesId : '', notes: topic.trim() || undefined, research: canSearch ? webOn : undefined, voice: picked ? { provider: picked.provider, id: picked.id, name: picked.name } : voiceSelection === null ? null : undefined }, files,
         assets.length ? assets.map((a) => ({ file: a.file, thumb: a.thumb })) : undefined);
       go(`#/p/${p.id}`);
     } catch (e) { setError((e as Error).message); setBusy(false); }
@@ -139,7 +138,7 @@ export function Home({ openSettings, prefsStamp }: { openSettings: (section?: st
     if (!cur.includes(id)) await client.updateSettings({ models: { [provider]: [...cur, id] } });
     settings.reload(); models.reload();
   };
-  const hint = noModel ? null : onlyAssets ? t('assets.home.needTopic') : !hasInput ? t('home.hintInput') : !modelId ? t('home.hintModel') : voiceNoKey ? t('home.hintVoiceKey') : null;
+  const hint = noModel ? null : onlyAssets ? t('assets.home.needTopic') : !hasInput ? t('home.hintInput') : !modelId ? t('home.hintModel') : voiceUnavailable ? t('home.hintVoiceKey') : null;
 
   return (
     <main className="mx-auto w-full max-w-[880px] px-6 pb-24 pt-14 sm:pt-20">
@@ -209,10 +208,10 @@ export function Home({ openSettings, prefsStamp }: { openSettings: (section?: st
           </div>
           <div>
             <label htmlFor="voice" className="fs-label">{t('home.voice.label')}</label>
-            <VoicePicker voices={voiceList} problems={hosted ? undefined : voices.data?.problems} value={voiceId} onChange={setVoice} onAdded={() => voices.reload()} unconfigured={voices.data && !hosted ? (['volcengine', 'elevenlabs'] as const).filter((p) => !voices.data!.configured[p]) : []} />
-            {voiceNoKey && picked && (
+            <VoicePicker voices={voiceList} problems={hosted ? undefined : voiceView?.problems} value={voiceSelection} onChange={setVoice} onAdded={() => voices.reload()} unconfigured={unconfiguredVoiceProviders(voiceView)} />
+            {voiceUnavailable && picked && (
               <p className="mt-1.5 text-[12px] text-ink-2">
-                {t('home.voice.needKey', { service: picked.provider === 'volcengine' ? t('home.voice.volcengine') : 'ElevenLabs' })}
+                {t('home.voice.needKey', { service: voiceProviderName(picked.provider) })}
                 <button type="button" className="ml-1 text-accent-ink underline-offset-2 hover:underline" onClick={() => openSettings('voice')}>{t('home.voice.needKeyLink')}</button>
               </p>
             )}

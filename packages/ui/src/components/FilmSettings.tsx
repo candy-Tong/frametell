@@ -3,7 +3,7 @@ import { AudioLines, ChevronUp, Settings2 } from 'lucide-react';
 import { hosted, type ProjectView, type Voice } from '../lib/client';
 import { useVoices } from '../lib/hooks';
 import { useT } from '../i18n';
-import { VoiceList, usePreview } from './VoicePicker';
+import { VoiceList, speaksLanguage, unconfiguredVoiceProviders, usePreview, voiceKey } from './VoicePicker';
 
 // This film's settings, from the composer: a field that names the narrator, opening a panel above it where any voice
 // can be heard and picked. Picking does not switch yet: it puts a 「换成…」 chip in the composer, and sending it has the
@@ -61,11 +61,11 @@ function Panel({ project, narrated, current, pending, onPick, onClose, openSetti
   // the voices that speak the film's language (on a hosted service, those it can use), and the film's own voice even
   // when it has left the list
   const list = useMemo(() => {
-    const all = (voices.data?.voices ?? []).filter((v) => (!v.lang || v.lang === lang) && (!hosted || voices.data?.configured[v.provider]));
+    const all = (voices.data?.voices ?? []).filter((v) => speaksLanguage(v, lang) && (!hosted || voices.data?.configured[v.provider]));
     if (current && !all.some((v) => v.provider === current.provider && v.id === current.id)) all.unshift({ provider: current.provider, id: current.id, name: current.name || current.id });
     return all;
-  }, [voices.data, lang, current?.id]);
-  const unconfigured = voices.data && !hosted ? (['volcengine', 'elevenlabs'] as const).filter((x) => !voices.data!.configured[x]) : [];
+  }, [voices.data, lang, current?.id, current?.provider, current?.name]);
+  const chosen = pending ?? current;
 
   return (
     <div role="dialog" aria-label={t('conversation.film.title')} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } }}
@@ -78,7 +78,7 @@ function Panel({ project, narrated, current, pending, onPick, onClose, openSetti
         ? <p className="px-4 py-8 text-center text-[12.5px] text-ink-3">{t('conversation.film.loading')}</p>
         : voices.error && !voices.data
           ? <p className="px-4 py-6 text-[12.5px] text-seal" role="alert">{voices.error}</p>
-          : <VoiceList id="film-voice" voices={list} problems={hosted ? undefined : voices.data?.problems} value={pending?.id ?? current?.id} p={p} silent={false} unconfigured={unconfigured} listClass="max-h-[min(320px,42vh)]"
+          : <VoiceList id="film-voice" voices={list} problems={hosted ? undefined : voices.data?.problems} value={chosen && voiceKey(chosen)} p={p} silent={false} unconfigured={unconfiguredVoiceProviders(voices.data)} listClass="max-h-[min(320px,42vh)]"
               onChoose={(v) => onPick(v)} onEscape={onClose} onAdded={(v) => { voices.reload(); onPick(v); }} />}
       <footer className="flex items-start gap-2 border-t border-line bg-paper-2/60 px-3.5 py-2.5 text-[11.5px] leading-relaxed text-ink-3">
         <span className="min-w-0 flex-1">{narrated ? t('conversation.film.costAfter') : t('conversation.film.costBefore')}</span>

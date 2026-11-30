@@ -27,6 +27,7 @@ export interface Config {
   /** HTTP proxy for every outbound request, e.g. http://127.0.0.1:7890 */
   proxy?: string;
   tts: { volcengine?: string; elevenlabs?: string };
+  cosyvoice2?: { baseUrl: string; token?: string };
   /** where the narration services are reached, when not at their own addresses (a host's gateway) */
   ttsBaseUrls?: { volcengine?: string; elevenlabs?: string };
   /** web search for research before the storyboard: the engine and its keys (several keys: comma-separated, used in turn) */
@@ -117,6 +118,7 @@ export function publicConfig(c: Config): PublicSettings {
     models: c.models,
     proxy: maskProxy(c.proxy),
     tts: { volcengine: mask(c.tts.volcengine), elevenlabs: mask(c.tts.elevenlabs) },
+    ...(c.cosyvoice2 && { cosyvoice2: { baseUrl: c.cosyvoice2.baseUrl, token: mask(c.cosyvoice2.token) } }),
     search: { provider: searchProvider(c.search) ?? '', ...Object.fromEntries(SEARCH_PROVIDERS.map((p) => [p, maskKeys(c.search?.[p])])) as Record<SearchProviderId, string> },
     myVoices: c.myVoices ?? [],
     locale: c.locale || 'auto',
@@ -131,6 +133,18 @@ export function patchConfig(c: Config, patch: SettingsPatch): Config {
   const next = structuredClone(c);
   for (const [k, v] of Object.entries(patch.keys || {})) { if (v) next.keys[k] = v.trim(); else delete next.keys[k]; }
   for (const [k, v] of Object.entries(patch.tts || {}) as [keyof Config['tts'], string][]) { if (v) next.tts[k] = v.trim(); else delete next.tts[k]; }
+  if (patch.cosyvoice2) {
+    const baseUrl = patch.cosyvoice2.baseUrl?.trim() ?? c.cosyvoice2?.baseUrl;
+    if (!baseUrl) delete next.cosyvoice2;
+    else {
+      const url = URL.canParse(baseUrl) ? new URL(baseUrl) : undefined;
+      if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+        throw new Error(tr('请输入 CosyVoice2 的 HTTP 或 HTTPS 服务地址', 'Enter an HTTP or HTTPS address for the CosyVoice2 service'));
+      }
+      const token = patch.cosyvoice2.token?.trim() ?? c.cosyvoice2?.token;
+      next.cosyvoice2 = { baseUrl: url.toString().replace(/\/+$/, ''), token: token || undefined };
+    }
+  }
   for (const [k, v] of Object.entries(patch.search || {})) {
     if (k === 'provider') { if (v && SEARCH_PROVIDERS.includes(v as SearchProviderId)) next.search.provider = v as SearchProviderId; else delete next.search.provider; }
     else if (SEARCH_PROVIDERS.includes(k as SearchProviderId)) { const keys = (v ?? '').split(',').map((x) => x.trim()).filter(Boolean).join(','); if (keys) next.search[k as SearchProviderId] = keys; else delete next.search[k as SearchProviderId]; }

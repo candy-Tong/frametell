@@ -1204,9 +1204,11 @@ export class Director {
   /** the narration on disk was spoken by another voice than the film's (or the film had none until now) */
   voiceStale(): boolean {
     if (!this.o.tts || !this.o.voice) return false;
-    let spoken: string | undefined;
-    try { spoken = /"speaker":"([^"]*)"/.exec(this.project.read('voice.js'))?.[1]; } catch { /* never narrated */ }
-    return spoken !== this.o.voice.speaker;
+    let manifest: string;
+    try { manifest = this.project.read('voice.js'); } catch { return true; }
+    const spoken = /"speaker"\s*:\s*"([^"]*)"/.exec(manifest)?.[1];
+    const provider = /"provider"\s*:\s*"([^"]*)"/.exec(manifest)?.[1];
+    return spoken !== this.o.voice.speaker || (!!provider && provider !== this.o.tts.id);
   }
 
   /**
@@ -1215,10 +1217,10 @@ export class Director {
    * voice, so only pages whose lines changed are spoken again, and going back to a voice used before costs nothing.
    */
   async revoice(lines = false) {
-    if (!lines && !this.voiceStale()) return;
+    if (!this.o.tts || !this.o.voice || (!lines && !this.voiceStale())) return;
     this.emit({ type: 'stage', stage: 'narrate', status: 'start' });
     this.serverMeta();
-    const r = await narrate(this.o.dir, { tts: this.o.tts!, voice: this.o.voice, signal: this.o.signal, child: childCmd, files: projectFiles, onProgress: (e) => this.emit({ type: 'narrate', ...e }) });
+    const r = await narrate(this.o.dir, { tts: this.o.tts, voice: this.o.voice, signal: this.o.signal, child: childCmd, files: projectFiles, onProgress: (e) => this.emit({ type: 'narrate', ...e }) });
     await this.commit(lines ? this.say('改了台词，重新配音', 'Lines changed, narrated again') : this.say('换配音', 'New voice'));
     this.state.exported = false; this.save();
     this.emit({ type: 'stage', stage: 'narrate', status: 'done', detail: `${r.duration.toFixed(1)}s${r.warnings.length ? '；' + r.warnings.join('；') : ''}` });

@@ -97,6 +97,8 @@ node apps/cli/dist/cli.js serve
 node apps/cli/dist/cli.js run 讲稿.pdf --style warm-story --duration 60
 ```
 
+这个 fork 的工作室支持自托管的 CosyVoice2 普通话配音。[配置 CosyVoice2](tools/cosyvoice2/README.md)。
+
 ## 社区
 
 用帧言做了片子、遇到问题、想要新风格，都欢迎来群里聊。扫码加入帧言交流群：

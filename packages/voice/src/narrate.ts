@@ -1,13 +1,12 @@
-// Narration for a project: each page is synthesized as one utterance (the voice shapes intonation across the passage),
-// then cut back into cues inside detected silences, so no sound is ever dropped. Writes audio/ and voice.js
-// (SCRIPT.VOICE), including per-character onsets so pages can sync to words (P.cw). Pages are cached by text + voice.
+// Narration for a project: takes with word timings are synthesized by page and cut into cues inside detected silences.
+// Providers without word timings synthesize each cue and use the clip's duration. Writes audio/ and voice.js.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { FFMPEG } from '@frametell/engine/tools/bins.mjs';
 import { ENGINE_DIR } from '@frametell/engine/tools/project.mjs';
-import type { TtsProvider, WordTime } from './tts.js';
+import { pcmWavDuration, type TtsProvider, type WordTime } from './tts.js';
 
 type Cue = string | { t: string; say?: string; hold?: number; solo?: { instruction?: string; pitch?: number; rate?: number } };
 interface Page { id: string; cues: Cue[]; instruction?: string }
@@ -201,15 +200,18 @@ export async function narrate(dir: string, opts: NarrateOptions): Promise<Narrat
   const LEXICON: Record<string, string> = { ...(en ? { 'CLAUDE.md': 'claude dot md', 'AGENTS.md': 'agents dot md', 'README.md': 'readme dot md' } : { 'CLAUDE.md': 'claude 点 md', 'AGENTS.md': 'agents 点 md', 'README.md': 'readme 点 md' }), ...(V.lexicon || {}) };
   const respell = (s: string) => Object.entries(LEXICON).reduce((a, [k, v]) => a.split(k).join(v), s);
   const spokenOf = (c: Cue) => respell((typeof c === 'object' && c.say) || text(c));
+  const takeId = (parts: unknown[]) => crypto.createHash('md5').update(JSON.stringify(parts)).digest('hex').slice(0, 12);
+  const has = (rel: string) => fs.existsSync(path.join(dir, rel));
+  const byCue = opts.tts.granularity === 'cue';
   const pages: Record<string, unknown>[][] = [];
   let made = 0;
   for (const [pi, pg] of SCRIPT.PAGES.entries()) {
     if (opts.signal?.aborted) throw new DOMException('aborted', 'AbortError');
-    // a page is one utterance, except cues with { solo } which get their own take (their tone shouldn't leak)
+    // With word timings, take the page together except { solo } cues. Without them, every cue is its own take.
     const runs: { solo: NonNullable<Exclude<Cue, string>['solo']> | null; cues: Cue[]; idx: number[] }[] = [];
     pg.cues.forEach((c, ci) => {
       const solo = typeof c === 'object' && c.solo ? c.solo : null;
-      if (solo || !runs.length || runs.at(-1)!.solo) runs.push({ solo, cues: [], idx: [] });
+      if (byCue || solo || !runs.length || runs.at(-1)!.solo) runs.push({ solo, cues: [], idx: [] });
       runs.at(-1)!.cues.push(c); runs.at(-1)!.idx.push(ci);
       if (solo) runs.push({ solo: null, cues: [], idx: [] });
     });
@@ -217,17 +219,31 @@ export async function narrate(dir: string, opts: NarrateOptions): Promise<Narrat
     let cachedPage = true;
     for (const [ri, run] of runs.filter((r) => r.cues.length).entries()) {
       const spoken = run.cues.map(spokenOf);
+      const instruction = run.solo?.instruction ?? pg.instruction ?? V.instruction;
+      const extra = { pitch: run.solo?.pitch ?? V.pitch, rate: run.solo?.rate ?? V.rate ?? 0 };
+      if (byCue) {
+        const utterance = spoken[0].trim();
+        const id = takeId([opts.tts.id, utterance, V.speaker, lang, extra, instruction ?? '']);
+        const f = `audio/${pg.id}-cue-${id}.wav`;
+        let duration = has(f) ? pcmWavDuration(opts.files.read(dir, f)) : undefined;
+        if (!duration) {
+          const { audio } = await opts.tts.synth(utterance, { voice: V.speaker, ...extra, instruction, lang, signal: opts.signal });
+          duration = pcmWavDuration(audio);
+          if (!duration) throw new Error(`${pg.id}: the voice service returned no valid PCM WAV audio`);
+          opts.files.write(dir, f, audio);
+          made++; cachedPage = false;
+        }
+        out[run.idx[0]] = { t: text(run.cues[0]), f, d: duration };
+        continue;
+      }
       // sentences in a language written with spaces need one between them (¿Qué…, Était…, Что…); Chinese ones are joined
       // as they are (the same text as before, so the same cached audio)
       const utter = spoken.map(withStop).reduce((a, x) => a + (a && /[,.;:!?]$/.test(a) && /^[\p{L}\p{N}"'“‘(¿¡«]/u.test(x) && !/^[\u3400-\u9fff\u3040-\u30ff]/.test(x) ? ' ' : '') + x, '');
-      const instruction = run.solo?.instruction ?? pg.instruction ?? V.instruction;
-      const extra = { pitch: run.solo?.pitch ?? V.pitch, rate: run.solo?.rate ?? V.rate ?? 0 };
       const whole = !run.solo && run.cues.length === pg.cues.length;
-      const id = crypto.createHash('md5').update(JSON.stringify([opts.tts.id, utter, V.speaker, extra, instruction ?? ''])).digest('hex').slice(0, 12);
+      const id = takeId([opts.tts.id, utter, V.speaker, extra, instruction ?? '']);
       // relative to the project; the page id was checked (scriptData) to name no path
       const base = `audio/${whole ? `${pg.id}-${id}` : `${pg.id}-${ri}-${id}`}`;
       const mp3 = base + '.mp3', wj = base + '.json', wav = base + '.wav';
-      const has = (rel: string) => fs.existsSync(path.join(dir, rel));
       if (!has(wj)) {
         const { audio, words } = await opts.tts.synth(utter, { voice: V.speaker, rate: extra.rate, pitch: extra.pitch, instruction, lang, signal: opts.signal });
         opts.files.write(dir, mp3, audio);

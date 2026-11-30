@@ -1,13 +1,15 @@
 // The application core as one object. Every client capability is a method here; transports (HTTP + SSE in the CLI,
 // IPC in the desktop app) only translate calls and stream events, so behaviour is identical everywhere.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createCatalog, PROVIDERS, type ProviderSpec } from '@frametell/models';
-import { bundledSample, ELEVENLABS_DEFAULT_VOICES, ElevenLabsError, elevenLabsTts, listElevenLabsVoices, volcengineTts, VoiceNotFound, VOLCENGINE_VOICES } from '@frametell/voice';
+import { bundledSample, COSYVOICE2_VOICE, ELEVENLABS_DEFAULT_VOICES, ElevenLabsError, listElevenLabsVoices, VoiceNotFound, VOLCENGINE_VOICES } from '@frametell/voice';
 import { BRAND_DIR, Project, STYLES, cleanBrand, cleanCredits, cleanLook, openProjectFile, writeIn, type OpenFile, type Renderer, type Timeline } from '@frametell/agent';
 import { linkProject } from '@frametell/engine/tools/project.mjs';
 import { DATA_DIR, configFile, patchConfig, publicConfig, type ConfigStore } from './config.js';
 import { FIRST_PAGE_WAIT_MS, Projects } from './runner.js';
+import { voiceConnections, voiceService } from './voice.js';
 import { checkEnv } from './env.js';
 import { applyProxy } from './net.js';
 import { attach, cleanRefs } from './refs.js';
@@ -100,7 +102,8 @@ export class Studio {
     this.config = o.config ?? configFile(this.dataDir);
     this.brands = o.brand === true;
     this.store = new Projects(path.join(this.dataDir, 'projects'), this.config, o.renderer, o.review, o.onEvent, { localFiles: o.localFiles ?? true, web: o.web ?? true }, { waitMs: o.firstPageWaitMs ?? FIRST_PAGE_WAIT_MS, here: o.goOnHere ?? true, pageChecks: o.pageChecks, storyboardMs: o.storyboardWaitMs });
-    applyProxy(this.config.load().proxy);
+    const cfg = this.config.load();
+    applyProxy(cfg.proxy, cfg.cosyvoice2?.baseUrl);
     // every project reaches the engine through links; point them at this install (it may have moved, or been renamed)
     if (o.linkProjects !== false) try { for (const id of fs.readdirSync(this.store.root)) { try { linkProject(this.store.dir(id)); } catch {} } } catch {}
   }
@@ -115,7 +118,7 @@ export class Studio {
   updateSettings(patch: SettingsPatch): PublicSettings {
     const next = patchConfig(this.config.load(), patch);
     this.config.save(next);
-    applyProxy(next.proxy);
+    applyProxy(next.proxy, next.cosyvoice2?.baseUrl);
     return publicConfig(next);
   }
   env(): EnvCheck[] { return checkEnv(); }
@@ -136,6 +139,7 @@ export class Studio {
     // they can be heard before connecting
     const mine: Voice[] = (cfg.myVoices ?? []).map((v) => ({ provider: v.provider, id: v.id, name: v.name || v.id, mine: true }));
     const voices: Voice[] = [...mine, ...VOLCENGINE_VOICES.filter((v) => !mine.some((m) => m.id === v.id))];
+    if (cfg.cosyvoice2?.baseUrl) voices.push({ ...COSYVOICE2_VOICE, name: tr('CosyVoice2 普通话', 'CosyVoice2 Mandarin') });
     let problems: VoicesView['problems'];
     if (cfg.tts.elevenlabs) {
       try { voices.push(...(await elevenLabsVoices(cfg.tts.elevenlabs))); } catch (e) {
@@ -145,25 +149,31 @@ export class Studio {
         if (problem === 'permission') voices.push(...ELEVENLABS_DEFAULT_VOICES);
       }
     }
-    return { voices, configured: { volcengine: !!cfg.tts.volcengine, elevenlabs: !!cfg.tts.elevenlabs }, ...(problems && { problems }) };
+    return { voices, configured: voiceConnections(cfg), ...(problems && { problems }) };
   }
 
   /**
    * A short sample of a narrator: the one shipped with Studio for a built-in voice (free), else synthesized once with
    * the user's key and kept on this machine (the same sentence for every voice, so they compare fairly). Returns the
-   * mp3 path; ElevenLabs voices also carry a hosted previewUrl.
+   * local audio path; ElevenLabs voices also carry a hosted previewUrl.
    */
-  async voicePreview(provider: 'volcengine' | 'elevenlabs', id: string): Promise<string> {
-    if (!/^[\w.-]+$/.test(id)) throw new Error(tr('音色 id 不合法', 'Invalid voice id'));
+  async voicePreview(provider: string, id: string): Promise<string> {
+    if (provider !== 'volcengine' && provider !== 'elevenlabs' && provider !== 'cosyvoice2') {
+      throw new Error(tr('未知的配音服务', 'Unknown voice service'));
+    }
+    if (!/^[\w.-]+$/.test(id) || (provider === 'cosyvoice2' && id !== COSYVOICE2_VOICE.id)) {
+      throw new Error(tr('音色 id 不合法', 'Invalid voice id'));
+    }
     const shipped = provider === 'volcengine' ? bundledSample(id) : undefined;
     if (shipped) return shipped;
-    const dir = path.join(this.dataDir, 'voice-previews');
-    const file = path.join(dir, `${provider}-${id}.mp3`);
-    if (fs.existsSync(file)) return file;
     const cfg = this.config.load();
-    const key = provider === 'elevenlabs' ? cfg.tts.elevenlabs : cfg.tts.volcengine;
-    if (!key) throw new Error(tr('先在设置里连接配音服务', 'Connect a voice service in Settings first'));
-    const tts = provider === 'elevenlabs' ? elevenLabsTts(key) : volcengineTts(key);
+    const dir = path.join(this.dataDir, 'voice-previews');
+    const endpoint = provider === 'cosyvoice2' ? cfg.cosyvoice2?.baseUrl : undefined;
+    const suffix = endpoint ? `-${crypto.createHash('sha256').update(endpoint).digest('hex').slice(0, 12)}.wav` : '.mp3';
+    const file = path.join(dir, `${provider}-${id}${suffix}`);
+    if (fs.existsSync(file)) return file;
+    const tts = voiceService(cfg, provider);
+    if (!tts) throw new Error(tr('先在设置里连接配音服务', 'Connect a voice service in Settings first'));
     const text = provider === 'elevenlabs' ? 'Hi, I will narrate your video, one clear idea at a time.' : '你好，我来给你的视频配音。我们一句一句，把道理讲清楚。';
     const { audio } = await tts.synth(text, { voice: id, instruction: '像跟朋友分享一个实用的发现，语气轻松、真诚、自然' });
     fs.mkdirSync(dir, { recursive: true });

@@ -8,7 +8,11 @@ import { ProviderLogo } from './ProviderLogo';
 // service, after the choice of no voice at all (null). Any voice can be heard from the list without choosing it; the
 // chosen one can be heard from the field itself. The list also stands alone (VoiceList), for the workbench's composer.
 
-const PROVIDER_NAME: Record<Voice['provider'], () => string> = { volcengine: () => t('home.voice.volcengine'), elevenlabs: () => 'ElevenLabs' };
+const PROVIDERS = ['volcengine', 'elevenlabs', 'cosyvoice2'] as const;
+export const voiceProviderName = (provider: Voice['provider']) => t(`settings.voice.${provider}`);
+export const voiceKey = (voice: Pick<Voice, 'provider' | 'id'>) => `${voice.provider}/${voice.id}`;
+export const speaksLanguage = (voice: Voice, lang: string) => !voice.lang || voice.lang === lang.split('-')[0];
+export const unconfiguredVoiceProviders = (view?: VoicesView) => view && !hosted ? PROVIDERS.filter((provider) => !view.configured[provider]) : [];
 const gender = (v: Voice) => (v.gender === 'female' ? t('home.voice.femaleTag') : v.gender === 'male' ? t('home.voice.maleTag') : '');
 
 /** one sample playing at a time, whichever list or field asked for it */
@@ -19,14 +23,15 @@ export function usePreview() {
   useEffect(() => () => { audio.current?.pause(); }, []);
   const stop = () => { audio.current?.pause(); audio.current = null; setState(null); };
   const toggle = async (v: Voice) => {
-    if (state?.id === v.id) return stop();
+    const id = voiceKey(v);
+    if (state?.id === id) return stop();
     stop(); setFailed(undefined);
-    setState({ id: v.id, phase: 'loading' });
+    setState({ id, phase: 'loading' });
     const a = new Audio(client.voicePreviewUrl(v));
     audio.current = a;
     a.onended = () => { if (audio.current === a) setState(null); };
-    a.onerror = () => { if (audio.current === a) { setState(null); setFailed(v.id); } };
-    try { await a.play(); if (audio.current === a) setState({ id: v.id, phase: 'playing' }); } catch { if (audio.current === a) { setState(null); setFailed(v.id); } }
+    a.onerror = () => { if (audio.current === a) { setState(null); setFailed(id); } };
+    try { await a.play(); if (audio.current === a) setState({ id, phase: 'playing' }); } catch { if (audio.current === a) { setState(null); setFailed(id); } }
   };
   return { state, failed, toggle, stop };
 }
@@ -42,7 +47,7 @@ function Bars() {
 }
 
 export function PlayButton({ v, p, size = 'md' }: { v: Voice; p: Preview; size?: 'sm' | 'md' }) {
-  const on = p.state?.id === v.id;
+  const on = p.state?.id === voiceKey(v);
   const dim = size === 'sm' ? 'h-7 w-7' : 'h-8 w-8';
   return (
     <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={(e) => { e.stopPropagation(); void p.toggle(v); }}
@@ -171,15 +176,17 @@ export function VoiceList({ id, voices, problems, value, onChoose, unconfigured 
   const groups = useMemo(() => {
     const s = q.trim().toLowerCase();
     const hit = (v: Voice) => !s || v.name.toLowerCase().includes(s) || v.id.toLowerCase().includes(s);
+    const cosyVoiceAvailable = voices.some((v) => v.provider === 'cosyvoice2') && !unconfigured.includes('cosyvoice2');
+    const providers = cosyVoiceAvailable ? [...PROVIDERS].sort((a, b) => Number(unconfigured.includes(a)) - Number(unconfigured.includes(b))) : PROVIDERS;
     return [
       { key: 'mine', label: t('picker.mine'), provider: undefined, items: voices.filter((v) => v.mine && hit(v)) },
-      ...(['volcengine', 'elevenlabs'] as const).map((provider) => ({ key: provider, label: PROVIDER_NAME[provider](), provider, items: voices.filter((v) => !v.mine && v.provider === provider && hit(v)) })),
+      ...providers.map((provider) => ({ key: provider, label: voiceProviderName(provider), provider, items: voices.filter((v) => !v.mine && v.provider === provider && hit(v)) })),
     ].filter((g) => g.items.length);
-  }, [voices, q]);
+  }, [voices, q, unconfigured]);
   // no voice leads the list, unless a search is typed
   const lead = silent && !q.trim();
   const flat: (Voice | null)[] = [...(lead ? [null] : []), ...groups.flatMap((g) => g.items)];
-  const [hi, setHi] = useState(() => Math.max(0, flat.findIndex((v) => (v ? v.id === value : value === null))));
+  const [hi, setHi] = useState(() => Math.max(0, flat.findIndex((v) => (v ? voiceKey(v) === value : value === null))));
 
   useEffect(() => { if (autoFocus) requestAnimationFrame(() => (searchable ? search.current : list.current)?.focus({ preventScroll: true })); }, []);
   useEffect(() => { setHi(0); }, [q]);
@@ -223,13 +230,13 @@ export function VoiceList({ id, voices, problems, value, onChoose, unconfigured 
             {(groups.length > 1 || g.key === 'mine' || (g.provider && unconfigured.includes(g.provider))) && (
               <div className="flex items-center gap-2 px-3 pb-1 pt-2.5 text-[11.5px] font-medium text-ink-3">
                 {g.provider && <ProviderLogo id={g.provider} size={13} />}{g.label}
-                {g.provider && unconfigured.includes(g.provider) && <span className="ml-auto font-normal">{t('home.voice.noKeyTag')}</span>}
+                {g.provider && unconfigured.includes(g.provider) && <span className="ml-auto font-normal">{t(g.provider === 'volcengine' ? 'home.voice.noKeyTag' : 'providers.notConnected')}</span>}
               </div>
             )}
             {g.items.map((v) => {
-              const idx = ++i, on = v.id === value;
+              const key = voiceKey(v), idx = ++i, on = key === value;
               return (
-                <div key={v.provider + v.id} id={`${id}-o${idx}`} data-i={idx} role="option" aria-selected={on} onMouseEnter={() => setHi(idx)} onMouseDown={(e) => e.preventDefault()} onClick={() => choose(v)} className={row(idx)}>
+                <div key={key} id={`${id}-o${idx}`} data-i={idx} role="option" aria-selected={on} onMouseEnter={() => setHi(idx)} onMouseDown={(e) => e.preventDefault()} onClick={() => choose(v)} className={row(idx)}>
                   <PlayButton v={v} p={p} size="sm" />
                   <span className="min-w-0 flex-1 truncate text-[13px] text-ink" title={v.mine ? v.id : undefined}>{v.name}</span>
                   {v.mine ? <ProviderLogo id={v.provider} size={12} /> : gender(v) && <span className="shrink-0 text-[11.5px] text-ink-3">{gender(v)}</span>}
@@ -251,14 +258,14 @@ export function VoiceList({ id, voices, problems, value, onChoose, unconfigured 
 }
 
 export function VoicePicker({ id = 'voice', voices, problems, value, onChange, unconfigured = [], onAdded }: {
-  id?: string; voices: Voice[]; problems?: VoicesView['problems']; value?: string | null; onChange: (id: string | null) => void; unconfigured?: readonly Voice['provider'][];
+  id?: string; voices: Voice[]; problems?: VoicesView['problems']; value?: string | null; onChange: (key: string | null) => void; unconfigured?: readonly Voice['provider'][];
   /** a voice was added by its id: reload the voices; it is chosen already */
   onAdded?: (v: Voice) => void;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const p = usePreview();
-  const picked = value ? voices.find((v) => v.id === value) : undefined;
+  const picked = value ? voices.find((v) => voiceKey(v) === value) : undefined;
 
   useEffect(() => {
     if (!open) return;
@@ -286,8 +293,8 @@ export function VoicePicker({ id = 'voice', voices, problems, value, onChange, u
       {open && (
         <div className="absolute inset-x-0 top-[calc(100%+6px)] z-30 overflow-hidden rounded-xl border border-line bg-surface shadow-[0_12px_32px_-8px_rgb(0_0_0/0.35),0_2px_6px_rgb(0_0_0/0.12)] animate-pop [transform-origin:top]">
           <VoiceList id={id} voices={voices} problems={problems} value={value} p={p} unconfigured={unconfigured} onEscape={close}
-            onChoose={(v) => { onChange(v ? v.id : null); setOpen(false); }}
-            onAdded={onAdded && ((v) => { onAdded(v); onChange(v.id); setOpen(false); })} />
+            onChoose={(v) => { onChange(v ? voiceKey(v) : null); setOpen(false); }}
+            onAdded={onAdded && ((v) => { onAdded(v); onChange(voiceKey(v)); setOpen(false); })} />
         </div>
       )}
     </div>

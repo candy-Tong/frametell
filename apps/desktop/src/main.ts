@@ -78,8 +78,8 @@ app.whenReady().then(() => {
       const own = studio.editFile(em[1], em[2]);
       return own ? new Response(own.body, { headers: { 'content-type': own.type, 'cache-control': 'no-store' } }) : serveFile(studio.projectFile(em[1], em[2]));
     }
-    const v = /^voice\/(volcengine|elevenlabs)\/([\w.-]+)$/.exec(rel);
-    if (v) return studio.voicePreview(v[1] as 'volcengine' | 'elevenlabs', v[2]).then(serveFile, (e: Error) => new Response(e.message, { status: 400 }));
+    const v = /^voice\/(volcengine|elevenlabs|cosyvoice2)\/([\w.-]+)$/.exec(rel);
+    if (v) return studio.voicePreview(v[1], v[2]).then(serveFile, (e: Error) => new Response(e.message, { status: 400 }));
     const abs = path.resolve(UI_DIR, rel || 'index.html');
     if (!abs.startsWith(UI_DIR)) return new Response('forbidden', { status: 403 });
     return serveFile(fs.existsSync(abs) && fs.statSync(abs).isFile() ? abs : path.join(UI_DIR, 'index.html'));

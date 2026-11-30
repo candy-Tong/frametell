@@ -647,3 +647,62 @@ test('a wait gone on unanswered is still the wait in the log: a run picked up fr
   assert.equal(lastStep([{ type: 'first_page' }, { type: 'went_on' }])?.type, 'first_page');
   assert.equal(lastStep([{ type: 'approval' }, { type: 'went_on' }, { type: 'note' }])?.type, 'approval');
 });
+
+test('CosyVoice2 can preview and replace the narrator of a finished film without a director model', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'frametell-cosyvoice2-'));
+  const real = globalThis.fetch;
+  const requests: { text: string; voice: string }[] = [];
+  const wav = new Uint8Array(44 + 48_000);
+  Buffer.from('5249464624bb000057415645666d74201000000001000100c05d000080bb0000020010006461746100bb0000', 'hex').copy(wav);
+  const studio = new Studio({ dataDir, config: memoryConfig() });
+  let off: (() => void) | undefined;
+  let projectId: string | undefined;
+  try {
+    assert.equal((await studio.voices()).configured.cosyvoice2, false);
+    assert.throws(() => studio.updateSettings({ cosyvoice2: { baseUrl: 'http://user:password@localhost' } }));
+    const opts = studio.updateSettings({ cosyvoice2: { baseUrl: 'http://127.0.0.1:17349/', token: 'test-token' } });
+    assert.deepEqual(opts.cosyvoice2, { baseUrl: 'http://127.0.0.1:17349', token: '••••' });
+    assert.ok((await studio.voices()).voices.some((v) => v.provider === 'cosyvoice2' && v.id === 'mandarin'));
+    globalThis.fetch = async (url, init) => {
+      assert.equal(url, 'http://127.0.0.1:17349/synthesize');
+      assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer test-token');
+      requests.push(JSON.parse(String(init?.body)));
+      return new Response(wav, { headers: { 'Content-Type': 'audio/wav' } });
+    };
+
+    const preview = await studio.voicePreview('cosyvoice2', 'mandarin');
+    assert.equal(path.extname(preview), '.wav');
+    assert.deepEqual(fs.readFileSync(preview), Buffer.from(wav));
+    assert.equal(await studio.voicePreview('cosyvoice2', 'mandarin'), preview);
+    assert.equal(requests.length, 1);
+
+    const { id } = studio.createProject({ model: 'manual/none', topic: '质数', lang: 'zh', voice: null }, [], { start: false });
+    projectId = id;
+    const dir = path.join(studio.projectsDir, id);
+    fs.writeFileSync(path.join(dir, '.studio', 'state.json'), '{"stage":"done","exported":true}');
+    fs.writeFileSync(path.join(dir, 'script.js'), [
+      'globalThis.SCRIPT = { META: {',
+      "  style: 'warm-story', lang: 'zh',",
+      '  voice: true,',
+      "}, PAGES: [{ id: 'p01', cues: ['什么是质数？'] }] };",
+    ].join('\n'));
+    const ready = new Promise<void>((resolve, reject) => {
+      off = studio.subscribe(id, 0, (e) => {
+        if (e.type === 'ready') resolve();
+        if (e.type === 'error') reject(new Error(e.message));
+      });
+    });
+    assert.equal(studio.say(id, '', [{ kind: 'voice', label: 'CosyVoice2', provider: 'cosyvoice2', id: 'mandarin', name: 'CosyVoice2' }]), true);
+    await Promise.race([ready, new Promise((_, reject) => setTimeout(() => reject(new Error('Narration did not finish')), 5000).unref())]);
+    assert.ok(requests.some((r) => r.text === '什么是质数？' && r.voice === 'mandarin'));
+    assert.match(fs.readFileSync(path.join(dir, 'voice.js'), 'utf8'), /"provider":"cosyvoice2"/);
+
+    assert.equal(studio.updateSettings({ cosyvoice2: { baseUrl: '' } }).cosyvoice2, undefined);
+    assert.equal((await studio.voices()).configured.cosyvoice2, false);
+  } finally {
+    off?.();
+    if (projectId) await studio.halt(projectId);
+    globalThis.fetch = real;
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});

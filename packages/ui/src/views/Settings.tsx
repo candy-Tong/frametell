@@ -27,9 +27,12 @@ interface Section {
 
 // Volcengine first in Chinese; in English ElevenLabs first, Volcengine's voices speaking only Chinese
 const VOICES = [
-  { id: 'volcengine', key: 'volcengine' as const, url: 'https://console.volcengine.com/speech/app', hint: 'API Key / AppID:Token' },
-  { id: 'elevenlabs', key: 'elevenlabs' as const, url: 'https://elevenlabs.io/app/settings/api-keys', hint: 'sk_…' },
-];
+  { id: 'volcengine', url: 'https://console.volcengine.com/speech/app', hint: 'API Key / AppID:Token' },
+  { id: 'elevenlabs', url: 'https://elevenlabs.io/app/settings/api-keys', hint: 'sk_…' },
+  { id: 'cosyvoice2' },
+] as const;
+const voiceServices = () => getLocale() === 'en' ? [VOICES[1], VOICES[0], VOICES[2]] : VOICES;
+const voiceConfigured = (s: PublicSettings, id: (typeof VOICES)[number]['id']) => !!(id === 'cosyvoice2' ? s.cosyvoice2?.baseUrl : s.tts[id]);
 
 // the web search the research uses before a storyboard; reading pages needs no key, searching needs one of these
 const SEARCH = [
@@ -63,8 +66,8 @@ const SECTIONS: Section[] = [
   },
   {
     id: 'voice', icon: AudioLines, label: 'settings.nav.voice',
-    list: (c) => ({ items: (getLocale() === 'en' ? [...VOICES].reverse() : VOICES).map((v) => ({ id: v.id, name: t(`settings.voice.${v.id}` as MessageKey), logo: v.id, on: !!c.s.tts[v.key] })) }),
-    detail: (c, open) => { const v = VOICES.find((x) => x.id === open) ?? VOICES[0]; return <VoiceDetail key={v.id} v={v} c={c} />; },
+    list: (c) => ({ items: voiceServices().map((v) => ({ id: v.id, name: t(`settings.voice.${v.id}`), logo: v.id, on: voiceConfigured(c.s, v.id) })) }),
+    detail: (c, open) => { const v = VOICES.find((x) => x.id === open) ?? voiceServices()[0]; return <VoiceDetail key={v.id} v={v} c={c} />; },
   },
   { id: 'preferences', icon: NotebookPen, label: 'settings.nav.preferences', hosted: true, detail: (c) => <PreferenceSettings s={c.s} patch={c.patch} /> },
   {
@@ -105,7 +108,8 @@ function SecretField({ id, label, saved, hint, onSave }: { id: string; label: st
 }
 
 function VoiceDetail({ v, c }: { v: (typeof VOICES)[number]; c: Ctx }) {
-  const on = !!c.s.tts[v.key];
+  const on = voiceConfigured(c.s, v.id);
+  const name = t(`settings.voice.${v.id}`);
   // a saved ElevenLabs key is tried by listing its voices, so a wrong key or a missing permission is said right here
   const voices = useLoad(() => (v.id === 'elevenlabs' && c.s.tts.elevenlabs ? client.voices() : Promise.resolve(undefined)), [v.id, c.s.tts.elevenlabs]);
   return (
@@ -114,20 +118,66 @@ function VoiceDetail({ v, c }: { v: (typeof VOICES)[number]; c: Ctx }) {
         <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-line bg-paper"><ProviderLogo id={v.id} size={24} /></span>
         <div className="min-w-0 flex-1">
           <h3 className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[17px] font-semibold leading-tight text-ink">
-            {t(`settings.voice.${v.id}` as MessageKey)}
+            {name}
             <span className={`inline-flex items-center gap-1.5 text-[12px] font-normal ${on ? 'text-jade' : 'text-ink-3'}`}><span className={`h-1.5 w-1.5 rounded-full ${on ? 'bg-jade' : 'bg-line-2'}`} aria-hidden />{on ? t('providers.connected') : t('providers.notConnected')}</span>
           </h3>
-          <p className="mt-1 text-[12.5px] text-ink-3">{t(`settings.voice.${v.id}Blurb` as MessageKey)}</p>
+          <p className="mt-1 text-[12.5px] text-ink-3">{t(`settings.voice.${v.id}Blurb`)}</p>
         </div>
       </header>
-      <div className="space-y-4 px-7 py-6">
-        <SecretField id={`tts-${v.id}`} label={t('providers.key')} saved={c.s.tts[v.key]} hint={v.hint} onSave={(x) => c.patch({ tts: { [v.key]: x } })} />
-        {on && <VoiceProblem problems={voices.data?.problems} />}
-        {!on && <a href={v.url} target="_blank" rel="noreferrer" className="inline-flex text-[12.5px] text-accent-ink hover:underline">{t('providers.getKey', { name: t(`settings.voice.${v.id}` as MessageKey) })} ↗</a>}
-        <p className="text-[12.5px] leading-relaxed text-ink-3">{t('settings.voice.desc')}</p>
-      </div>
+      {v.id === 'cosyvoice2' ? <CosyVoiceSettings c={c} /> : (
+        <div className="space-y-4 px-7 py-6">
+          <SecretField id={`tts-${v.id}`} label={t('providers.key')} saved={c.s.tts[v.id]} hint={v.hint} onSave={(x) => c.patch({ tts: { [v.id]: x } })} />
+          {on && <VoiceProblem problems={voices.data?.problems} />}
+          {!on && <a href={v.url} target="_blank" rel="noreferrer" className="inline-flex text-[12.5px] text-accent-ink hover:underline">{t('providers.getKey', { name })} ↗</a>}
+          <p className="text-[12.5px] leading-relaxed text-ink-3">{t('settings.voice.desc')}</p>
+        </div>
+      )}
       {v.id === 'volcengine' && on && <MyVoices c={c} />}
     </div>
+  );
+}
+
+function CosyVoiceSettings({ c }: { c: Ctx }) {
+  const saved = c.s.cosyvoice2;
+  const savedUrl = saved?.baseUrl ?? '';
+  const [baseUrl, setBaseUrl] = useState(savedUrl);
+  const [token, setToken] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => setBaseUrl(savedUrl), [savedUrl]);
+
+  const url = baseUrl.trim();
+  const key = token.trim();
+  const canSave = !!url && (url !== savedUrl || !!key);
+  const save = async (cosyvoice2: NonNullable<SettingsPatch['cosyvoice2']>) => {
+    setBusy(true);
+    setError('');
+    try { await c.patch({ cosyvoice2 }); setToken(''); }
+    catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <form className="min-h-0 space-y-4 overflow-y-auto px-7 py-6" onSubmit={(e) => { e.preventDefault(); if (canSave && !busy) void save({ baseUrl: url, ...(key && { token: key }) }); }}>
+      <div>
+        <label htmlFor="cosyvoice2-url" className="fs-label">{t('settings.voice.cosyvoice2Url')}</label>
+        <input id="cosyvoice2-url" type="url" className="fs-input h-10 font-mono text-[12.5px]" spellCheck={false} autoComplete="off" value={baseUrl}
+          placeholder="https://tts.example.com" disabled={busy} onChange={(e) => setBaseUrl(e.target.value)} />
+      </div>
+      <div>
+        <label htmlFor="cosyvoice2-token" className="fs-label">{t('settings.voice.cosyvoice2Token')}</label>
+        <div className="flex gap-2">
+          <input id="cosyvoice2-token" type="password" className="fs-input h-10 font-mono text-[12.5px]" spellCheck={false} autoComplete="off" value={token}
+            placeholder={saved?.token ? t('providers.keySaved', { key: saved.token }) : undefined} disabled={busy} onChange={(e) => setToken(e.target.value)} />
+          {saved?.token && !key && <button type="button" className="fs-btn fs-btn-ghost h-10" disabled={busy} onClick={() => void save({ token: '' })}>{t('providers.remove')}</button>}
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button type="submit" className="fs-btn fs-btn-primary h-10" disabled={busy || !canSave}>{t('providers.save')}</button>
+        {savedUrl && <button type="button" className="fs-btn fs-btn-ghost h-10" disabled={busy} onClick={() => void save({ baseUrl: '' })}>{t('settings.voice.cosyvoice2Disconnect')}</button>}
+      </div>
+      {error && <p className="flex items-center gap-1 text-[12px] text-seal" role="alert"><CircleAlert size={13} aria-hidden /> {error}</p>}
+    </form>
   );
 }
 
@@ -298,7 +348,7 @@ export function Settings({ open, onClose, onChanged, section: initial }: { open:
     const next = await client.updateSettings(p);
     setS(next);
     if (p.keys || p.baseUrls || p.models || p.custom) setKeysStamp((k) => k + 1);   // the model list follows the keys
-    if (p.tts || p.myVoices) forgetVoices();   // and the voice list the voice keys
+    if (p.tts || p.cosyvoice2 || p.myVoices) forgetVoices();
     onChanged?.(p);
   };
   const providers: ProviderView[] = useMemo(() => [

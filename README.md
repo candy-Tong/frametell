@@ -99,6 +99,8 @@ node apps/cli/dist/cli.js serve
 node apps/cli/dist/cli.js run notes.pdf --style warm-story --duration 60 --lang en
 ```
 
+This fork also supports a self-hosted Mandarin narrator in the studio. [Set up CosyVoice2](tools/cosyvoice2/README.md).
+
 ## Community
 
 Questions, ideas and films you've made are all welcome. Come say hi on [Discord](https://discord.gg/GKz3McPPXx).

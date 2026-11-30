@@ -1,8 +1,10 @@
 // Types shared by the core and every client (the panel in a browser, the Electron renderer). Type-only: importing it
 // never pulls Node code into a client bundle.
+import type { Voice, VoiceProviderId } from '@frametell/voice';
 import type { SearchProviderId, StudioEvent, Storyboard } from '@frametell/agent';
 import type { CustomProviderConfig, ModelInfo, ProviderSpec } from '@frametell/models';
 
+export type { Voice, VoiceProviderId };
 export type { StudioEvent, Storyboard, ModelInfo, ProviderSpec, CustomProviderConfig, SearchProviderId };
 export type { Timeline, PageTiming, UserRef, Look, PageIssue, BrandBrief, BrandAsset, BrandAssetKind } from '@frametell/agent';
 import type { BrandBrief, Look } from '@frametell/agent';
@@ -11,12 +13,11 @@ export type RuntimeId = 'pi' | 'claude-agent-sdk' | 'codex';
 export type Locale = 'zh' | 'en';
 export type LocalePref = 'auto' | Locale;
 export type RunStatus = 'idle' | 'running' | 'awaiting_approval' | 'done' | 'failed' | 'stopped';
-export interface VoiceChoice { provider: 'volcengine' | 'elevenlabs'; id: string; name?: string }
-export interface Voice { provider: 'volcengine' | 'elevenlabs'; id: string; name: string; gender?: 'female' | 'male'; lang?: string; previewUrl?: string; /** added by the user by its id (「我的音色」) */ mine?: boolean }
-/** what Studio offers to narrate with, and which services have a key */
+export interface VoiceChoice { provider: VoiceProviderId; id: string; name?: string }
+/** what Studio offers to narrate with, and which services are configured */
 export interface VoicesView {
   voices: Voice[];
-  configured: { volcengine: boolean; elevenlabs: boolean };
+  configured: { volcengine: boolean; elevenlabs: boolean; cosyvoice2?: boolean };
   /** a key is saved but its voices could not be listed: the key lacks the Voices permission (the default voices are
    * listed instead), the key is wrong, the service could not be reached, or something else; detail is the service's own words */
   problems?: { elevenlabs?: { problem: 'permission' | 'key' | 'network' | 'other'; detail: string } };
@@ -121,6 +122,7 @@ export interface PublicSettings {
   /** the proxy, password masked; '' when none */
   proxy: string;
   tts: { volcengine: string; elevenlabs: string };
+  cosyvoice2?: { baseUrl: string; token: string };
   /** the search engine in use ('' when none has a key) and each engine's keys, masked */
   search: { provider: SearchProviderId | '' } & Record<SearchProviderId, string>;
   /** voices the user added by id (「我的音色」) */
@@ -143,6 +145,8 @@ export interface SettingsPatch {
   /** '' removes the proxy */
   proxy?: string;
   tts?: { volcengine?: string; elevenlabs?: string };
+  /** Clearing the URL disconnects the service. An empty token removes authentication. */
+  cosyvoice2?: { baseUrl?: string; token?: string };
   /** the search engine ('' to pick the first with a key) and keys ('' removes one; several comma-separated) */
   search?: Partial<{ provider: SearchProviderId | '' } & Record<SearchProviderId, string>>;
   /** 「我的音色」 renamed or with some removed (the whole list); a voice is added with addVoice, which checks it */
