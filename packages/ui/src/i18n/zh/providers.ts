@@ -5,13 +5,20 @@ export default {
   name: {
     anthropic: 'Claude', openai: 'OpenAI', google: 'Gemini', xai: 'Grok', openrouter: 'OpenRouter',
     deepseek: 'DeepSeek', 'moonshotai-cn': 'Kimi', zhipu: '智谱 GLM', qwen: '通义千问', 'minimax-cn': 'MiniMax', siliconflow: '硅基流动',
-    'volcengine-ark': '豆包', hunyuan: '腾讯混元', xiaomi: '小米 MiMo', ollama: 'Ollama',
+    'volcengine-ark': '豆包', hunyuan: '腾讯混元', xiaomi: '小米 MiMo', magpie: 'Magpie', ollama: 'Ollama',
   },
   blurb: {
     anthropic: 'Anthropic 官方 API', openai: 'OpenAI 官方 API', google: 'Google AI Studio',
     xai: 'xAI 官方 API', openrouter: '一个 key 接入几百个模型', deepseek: '深度求索开放平台', 'moonshotai-cn': '月之暗面开放平台', zhipu: '智谱 AI 开放平台',
     qwen: '阿里云百炼', 'minimax-cn': 'MiniMax 开放平台', siliconflow: '开源模型一站式 API', 'volcengine-ark': '火山方舟', hunyuan: '腾讯云混元大模型',
-    xiaomi: '小米 MiMo 开放平台', ollama: '本机运行的开源模型，不需要 key',
+    xiaomi: '小米 MiMo 开放平台', magpie: '本地模型网关', ollama: '本机运行的开源模型，不需要 key',
+  },
+  magpie: {
+    gatewayKey: '网关密钥',
+    gatewayKeyHint: '连接本机 Magpie 可留空',
+    baseUrlHint: '留空可自动检测本机 Magpie。连接远程网关时请填写地址和密钥。',
+    noModels: '暂无可用模型。请启动 Magpie 并添加模型，或检查网关地址和密钥。',
+    refresh: '刷新模型',
   },
   inUse: '在用',
   connected: '已连接',

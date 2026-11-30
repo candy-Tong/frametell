@@ -77,7 +77,7 @@ Hand edits are a layer over the film the agent drew, so nothing is redrawn and t
 
 **macOS on Apple Silicon:** download the `.dmg` from the [latest release](https://github.com/sitor-ai/frametell/releases/latest), open it and drag Frametell into Applications. The app is signed and notarized by Apple. You also need Chrome, Edge or Chromium installed; Frametell uses it to draw and render the pages.
 
-When it opens, add a key for a model provider (Anthropic, OpenAI, Google, OpenRouter …) under Settings, and an [ElevenLabs](https://elevenlabs.io) key for the voiceover.
+When it opens, choose a Magpie model or add a key for a model provider (Anthropic, OpenAI, Google, OpenRouter …) in Settings. Add a key for voiceover if you want one. [ElevenLabs](https://elevenlabs.io)
 
 Windows and Intel Macs don't have an app yet. Until they do, run Frametell from source.
 
@@ -100,6 +100,18 @@ node apps/cli/dist/cli.js run notes.pdf --style warm-story --duration 60 --lang 
 ```
 
 This fork also supports a self-hosted Mandarin narrator in the studio. [Set up CosyVoice2](tools/cosyvoice2/README.md).
+
+### Use Magpie models
+
+Start Magpie on the same computer and select one of its models from Frametell’s model picker. Frametell discovers the local gateway automatically and uses it without a separate API key. [Magpie setup](https://usemagpie.ai/docs/start)
+
+For a headless run, prefix the full model ID shown by Magpie with `magpie/`. This example selects `auto/deepseek-v4.1-flash`.
+
+```bash
+node apps/cli/dist/cli.js run notes.pdf --model magpie/auto/deepseek-v4.1-flash
+```
+
+For a remote gateway, set its base URL ending in `/v1` and its gateway key in **Settings → Model providers → Magpie**. For `frametell run`, set `MAGPIE_BASE_URL` and `MAGPIE_GATEWAY_KEY` instead.
 
 ## Community
 

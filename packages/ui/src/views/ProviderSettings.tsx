@@ -22,9 +22,10 @@ export interface ProviderView {
 /** a provider's name and one line about it in the interface language (the spec's Chinese name is the fallback) */
 export const providerName = (p: Pick<ProviderView, 'id' | 'name' | 'group'>) => { const k = `providers.name.${p.id}`; const n = t(k as MessageKey); return p.group === 'custom' || n === k ? p.name : n; };
 const blurb = (p: ProviderView) => (p.group === 'custom' ? p.baseUrl : t(`providers.blurb.${p.id}` as MessageKey));
-export const connected = (s: PublicSettings, p: Pick<ProviderView, 'id'>) => !!s.keys[p.id];
+const connected = (s: PublicSettings, p: Pick<ProviderView, 'id'>, models: ModelInfo[]) =>
+  p.id === 'magpie' ? models.some((m) => m.provider === p.id) : !!s.keys[p.id];
 
-export function ProviderList({ providers, s, open, onOpen, onAddCustom }: { providers: ProviderView[]; s: PublicSettings; open?: string; onOpen: (id: string) => void; onAddCustom: () => void }) {
+export function ProviderList({ providers, s, models, open, onOpen, onAddCustom }: { providers: ProviderView[]; s: PublicSettings; models: ModelInfo[]; open?: string; onOpen: (id: string) => void; onAddCustom: () => void }) {
   const inUse = s.defaults.model?.split('/')[0];
   const groups = (['recommended', 'global', 'china', 'local', 'custom'] as const).map((g) => ({ g, items: providers.filter((p) => p.group === g) }));
   return (
@@ -42,7 +43,7 @@ export function ProviderList({ providers, s, open, onOpen, onAddCustom }: { prov
                     <ProviderLogo id={p.id} name={p.name} size={18} />
                     <span className="min-w-0 flex-1 truncate">{providerName(p)}</span>
                     {inUse === p.id && <span className="shrink-0 text-[11px] text-accent-ink">{t('providers.inUse')}</span>}
-                    {connected(s, p) && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-jade" aria-label={t('providers.connected')} />}
+                    {connected(s, p, models) && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-jade" aria-label={t('providers.connected')} />}
                   </button>
                 </li>
               );
@@ -84,7 +85,7 @@ function KeyInput({ id, label, saved, hint, onSave }: { id: string; label: strin
   );
 }
 
-function UrlInput({ id, saved, placeholder, onSave }: { id: string; saved: string; placeholder: string; onSave: (v: string) => Promise<void> }) {
+function UrlInput({ id, saved, placeholder, hint, onSave }: { id: string; saved: string; placeholder: string; hint?: string; onSave: (v: string) => Promise<void> }) {
   const [v, setV] = useState(saved);
   const [err, setErr] = useState('');
   const [ok, setOk] = useState(false);
@@ -102,14 +103,14 @@ function UrlInput({ id, saved, placeholder, onSave }: { id: string; saved: strin
         {ok && <Check size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-jade" aria-label={t('providers.saved')} />}
       </div>
       {err ? <p className="mt-1.5 flex items-center gap-1 text-[12px] text-seal" role="alert"><CircleAlert size={13} aria-hidden /> {err}</p>
-        : <p className="mt-1.5 text-[12px] text-ink-3">{t('providers.baseUrlHint')}</p>}
+        : <p className="mt-1.5 text-[12px] text-ink-3">{hint ?? t('providers.baseUrlHint')}</p>}
     </div>
   );
 }
 
-export function ProviderDetail({ p, s, models, loading, patch, onClose, onRemoveCustom }: {
+export function ProviderDetail({ p, s, models, loading, reload, patch, onClose, onRemoveCustom }: {
   p: ProviderView; s: PublicSettings; models: ModelInfo[]; loading: boolean;
-  patch: (x: SettingsPatch) => Promise<void>; onClose?: () => void; onRemoveCustom?: () => void;
+  reload: () => void; patch: (x: SettingsPatch) => Promise<void>; onClose?: () => void; onRemoveCustom?: () => void;
 }) {
   const [adding, setAdding] = useState('');
   const [q, setQ] = useState('');
@@ -128,7 +129,8 @@ export function ProviderDetail({ p, s, models, loading, patch, onClose, onRemove
   const PAGE = 40;
   const visible = more ? shown : shown.slice(0, PAGE);
   useEffect(() => { setQ(''); setVendor(undefined); setMore(false); }, [p.id]);
-  const isOn = connected(s, p);
+  const isMagpie = p.id === 'magpie';
+  const isOn = connected(s, p, models);
   const def = s.defaults.model;
   const addModel = async () => {
     const id = adding.trim();
@@ -145,9 +147,9 @@ export function ProviderDetail({ p, s, models, loading, patch, onClose, onRemove
           <h3 className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[17px] font-semibold leading-tight text-ink">
             {providerName(p)}
             {p.group === 'recommended' && <span className="rounded-md bg-accent-soft px-1.5 text-[11px] font-medium leading-5 text-accent-ink">{t('providers.recommended')}</span>}
-            <span className={`inline-flex items-center gap-1.5 text-[12px] font-normal ${isOn ? 'text-jade' : 'text-ink-3'}`}>
+            {(!isMagpie || isOn) && <span className={`inline-flex items-center gap-1.5 text-[12px] font-normal ${isOn ? 'text-jade' : 'text-ink-3'}`}>
               <span className={`h-1.5 w-1.5 rounded-full ${isOn ? 'bg-jade' : 'bg-line-2'}`} aria-hidden />{isOn ? t('providers.connected') : t('providers.notConnected')}
-            </span>
+            </span>}
           </h3>
           <p className="mt-1 flex min-w-0 items-baseline gap-2 text-[12.5px] text-ink-3">
             <span className="truncate">{blurb(p)}</span>
@@ -159,22 +161,25 @@ export function ProviderDetail({ p, s, models, loading, patch, onClose, onRemove
 
       <div className="min-h-0 flex-1 space-y-7 overflow-y-auto px-7 py-6">
         <section className="space-y-4">
-          {p.local ? (
+          {p.local && !isMagpie ? (
             <div className="flex items-center justify-between gap-4 rounded-xl border border-line px-4 py-3">
               <span className="text-[12.5px] leading-relaxed text-ink-2">{t('providers.localHint')}</span>
               <button type="button" className={`fs-btn ${isOn ? 'fs-btn-ghost' : 'fs-btn-secondary'} shrink-0`} onClick={() => void patch({ keys: { [p.id]: isOn ? '' : 'local' } })}>{isOn ? t('providers.disable') : t('providers.enable')}</button>
             </div>
           ) : (
-            <KeyInput id={p.id} label={t('providers.key')} saved={s.keys[p.id]} hint={p.keyHint} onSave={(v) => patch({ keys: { [p.id]: v } })} />
+            <KeyInput id={p.id} label={t(isMagpie ? 'providers.magpie.gatewayKey' : 'providers.key')} saved={s.keys[p.id]}
+              hint={isMagpie ? t('providers.magpie.gatewayKeyHint') : p.keyHint} onSave={(v) => patch({ keys: { [p.id]: v } })} />
           )}
           {p.keyUrl && <a href={p.keyUrl} target="_blank" rel="noreferrer" className="-mt-1 inline-flex items-center gap-1 text-[12.5px] text-accent-ink hover:underline">{t('providers.getKey', { name: providerName(p) })}<ArrowUpRight size={13} aria-hidden /></a>}
-          {p.group !== 'custom' && <UrlInput id={p.id} saved={s.baseUrls?.[p.id] ?? ''} placeholder={p.baseUrl} onSave={(v) => patch({ baseUrls: { [p.id]: v } })} />}
+          {p.group !== 'custom' && <UrlInput id={p.id} saved={s.baseUrls?.[p.id] ?? ''} placeholder={p.baseUrl}
+            hint={isMagpie ? t('providers.magpie.baseUrlHint') : undefined} onSave={(v) => patch({ baseUrls: { [p.id]: v } })} />}
         </section>
 
         <section aria-labelledby={`models-${p.id}`}>
           <div className="mb-2.5 flex items-baseline justify-between">
             <h4 id={`models-${p.id}`} className="text-[13px] font-semibold text-ink">{t('providers.models')}{mine.length > 0 && <span className="ml-1.5 font-normal text-ink-3 tabular">{mine.length}</span>}</h4>
-            {loading && <span className="flex items-center gap-1.5 text-[12px] text-ink-3"><Loader2 size={12} className="animate-spin" aria-hidden />{t('providers.loadingModels')}</span>}
+            {loading ? <span className="flex items-center gap-1.5 text-[12px] text-ink-3"><Loader2 size={12} className="animate-spin" aria-hidden />{t('providers.loadingModels')}</span>
+              : isMagpie && <button type="button" className="fs-btn fs-btn-ghost fs-btn-sm" onClick={reload}>{t('providers.magpie.refresh')}</button>}
           </div>
           {isOn && mine.length > 8 && (
             <div className="mb-2.5 space-y-2">
@@ -201,7 +206,9 @@ export function ProviderDetail({ p, s, models, loading, patch, onClose, onRemove
             </div>
           )}
           {!isOn ? (
-            <p className="rounded-xl border border-dashed border-line-2 px-4 py-6 text-center text-[12.5px] leading-relaxed text-ink-3">{p.local ? t('providers.enableFirst') : t('providers.keyFirst', { name: providerName(p) })}</p>
+            (!isMagpie || !loading) && <p className="rounded-xl border border-dashed border-line-2 px-4 py-6 text-center text-[12.5px] leading-relaxed text-ink-3">
+              {isMagpie ? t('providers.magpie.noModels') : p.local ? t('providers.enableFirst') : t('providers.keyFirst', { name: providerName(p) })}
+            </p>
           ) : (
             <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line">
               {visible.map((m) => {

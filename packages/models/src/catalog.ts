@@ -3,7 +3,8 @@
 import { InMemoryCredentialStore, type Api, type Model, type MutableModels } from '@earendil-works/pi-ai';
 import { builtinModels } from '@earendil-works/pi-ai/providers/all';
 import { customProvider, type CustomProviderConfig } from './custom.js';
-import { compatConfig, PROVIDERS, providerSpec } from './providers.js';
+import { localMagpieUrl, magpieKey, magpieProvider } from './magpie.js';
+import { compatConfig, MAGPIE, PROVIDERS, providerSpec } from './providers.js';
 
 export interface ProviderKey {
   providerId: string;
@@ -112,6 +113,15 @@ export async function createCatalog(opts: CatalogOptions): Promise<Catalog> {
   // dynamic catalogs (compatible and custom endpoints) are fetched only for providers the user has a key for
   const keyed = new Set(opts.keys.map((k) => k.providerId));
   const dynamic = [...compat.map((c) => c.id), ...(opts.custom || []).map((c) => c.id)].filter((id) => keyed.has(id) && (!opts.only || opts.only.includes(id)));
+  if (!opts.only || opts.only.includes(MAGPIE.id)) {
+    const baseUrl = normalizeBaseUrl(MAGPIE.protocol, opts.baseUrls?.[MAGPIE.id]) ?? await localMagpieUrl();
+    const key = baseUrl && magpieKey(baseUrl, opts.keys.find((k) => k.providerId === MAGPIE.id)?.apiKey);
+    if (baseUrl && key) {
+      await credentials.modify(MAGPIE.id, async () => ({ type: 'api_key', key }));
+      models.setProvider(magpieProvider(baseUrl, opts.models?.[MAGPIE.id] || []));
+      dynamic.push(MAGPIE.id);
+    }
+  }
   if (dynamic.length) {
     const wait = opts.timeoutMs ?? 15_000;
     try {

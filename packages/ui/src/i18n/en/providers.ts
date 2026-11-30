@@ -6,13 +6,20 @@ const en: typeof zh = {
   name: {
     anthropic: 'Claude', openai: 'OpenAI', google: 'Gemini', xai: 'Grok', openrouter: 'OpenRouter',
     deepseek: 'DeepSeek', 'moonshotai-cn': 'Kimi', zhipu: 'Zhipu GLM', qwen: 'Qwen', 'minimax-cn': 'MiniMax', siliconflow: 'SiliconFlow',
-    'volcengine-ark': 'Doubao', hunyuan: 'Tencent Hunyuan', xiaomi: 'Xiaomi MiMo', ollama: 'Ollama',
+    'volcengine-ark': 'Doubao', hunyuan: 'Tencent Hunyuan', xiaomi: 'Xiaomi MiMo', magpie: 'Magpie', ollama: 'Ollama',
   },
   blurb: {
     anthropic: 'The Anthropic API', openai: 'The OpenAI API', google: 'Google AI Studio',
     xai: 'The xAI API', openrouter: 'One key for hundreds of models', deepseek: 'DeepSeek Open Platform', 'moonshotai-cn': 'Moonshot AI Open Platform', zhipu: 'Zhipu AI Open Platform',
     qwen: 'Alibaba Cloud Model Studio', 'minimax-cn': 'MiniMax Open Platform', siliconflow: 'Open models, one API', 'volcengine-ark': 'Volcengine Ark', hunyuan: 'Tencent Cloud Hunyuan',
-    xiaomi: 'Xiaomi MiMo Open Platform', ollama: 'Open models running on this computer; no key',
+    xiaomi: 'Xiaomi MiMo Open Platform', magpie: 'Local model gateway', ollama: 'Open models running on this computer; no key',
+  },
+  magpie: {
+    gatewayKey: 'Gateway key',
+    gatewayKeyHint: 'Optional for Magpie on this computer',
+    baseUrlHint: 'Leave empty to detect Magpie on this computer. Enter an address and key for a remote gateway.',
+    noModels: 'No models available. Start Magpie and add models, or check the gateway address and key.',
+    refresh: 'Refresh models',
   },
   inUse: 'In use',
   connected: 'Connected',

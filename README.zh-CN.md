@@ -75,7 +75,7 @@ Agent 能把片子做得差不多。剩下的往往是小事：标签放错了�
 
 **macOS（Apple 芯片）**：从 [最新版本](https://github.com/sitor-ai/frametell/releases/latest) 下载 `.dmg`，打开后把帧言拖进「应用程序」。应用经过 Apple 签名和公证。本机还需要装有 Chrome、Edge 或 Chromium，帧言用它来画页面和渲染。
 
-打开后在「设置」里填上模型服务商的 key（Anthropic、OpenAI、Google、DeepSeek 等），配音再填一个火山引擎 TTS 或 ElevenLabs 的 key。
+打开后可以选用 Magpie 模型，也可以在「设置」里填上模型服务商的 key（Anthropic、OpenAI、Google、DeepSeek 等）。需要配音时，再填一个火山引擎 TTS 或 ElevenLabs 的 key。
 
 Windows 和 Intel Mac 暂时还没有安装包，可以先从源码运行。
 
@@ -98,6 +98,18 @@ node apps/cli/dist/cli.js run 讲稿.pdf --style warm-story --duration 60
 ```
 
 这个 fork 的工作室支持自托管的 CosyVoice2 普通话配音。[配置 CosyVoice2](tools/cosyvoice2/README.md)。
+
+### 使用 Magpie 模型
+
+在同一台电脑上启动 Magpie，就能从帧言的模型选择器里选用它提供的模型。帧言会自动发现本地网关，无需另外填写 API key。[Magpie 上手指南](https://usemagpie.ai/docs/zh/start)
+
+在终端运行时，给 Magpie 显示的完整模型 ID 加上 `magpie/` 前缀。下面的命令使用 `auto/deepseek-v4.1-flash`。
+
+```bash
+node apps/cli/dist/cli.js run 讲稿.pdf --model magpie/auto/deepseek-v4.1-flash
+```
+
+使用远程网关时，在「设置 → 模型服务商 → Magpie」填写以 `/v1` 结尾的地址和网关密钥。使用 `frametell run` 时，设置环境变量 `MAGPIE_BASE_URL` 和 `MAGPIE_GATEWAY_KEY`。
 
 ## 社区
 

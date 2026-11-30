@@ -27,10 +27,10 @@ function route(s: PublicSettings | undefined, modelId: string | undefined) {
   return parts.length ? parts.join(' · ') : undefined;
 }
 
-export function Home({ openSettings, prefsStamp }: { openSettings: (section?: string) => void; prefsStamp?: number }) {
+export function Home({ openSettings, prefsStamp, modelStamp }: { openSettings: (section?: string) => void; prefsStamp?: number; modelStamp?: number }) {
   const { t, locale } = useT();
   const projects = useLoad(() => client.projects());
-  const models = useLoad(() => client.models());
+  const models = useLoad(() => client.models(), [modelStamp]);
   const styles = useLoad(() => client.styles());
   const voices = useVoices();
   const settings = useLoad(() => client.settings(), [prefsStamp]);

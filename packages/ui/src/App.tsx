@@ -14,13 +14,14 @@ export function App() {
   const [epoch, setEpoch] = useState(0);   // bumps when settings change, so pickers reload
   // 「创作偏好」 saves as it is typed: the home screen only re-reads it, and keeps what was being written there
   const [prefsStamp, setPrefsStamp] = useState(0);
+  const [modelStamp, setModelStamp] = useState(0);
   const changed = (p: SettingsPatch) => (Object.keys(p).every((k) => k === 'preferences') ? setPrefsStamp((x) => x + 1) : setEpoch((e) => e + 1));
   return (
     <>
       {route.name === 'project'
         ? <Workbench key={route.id} id={route.id} openSettings={openSettings} />
-        : <div className="min-h-full"><TopBar onSettings={openSettings} /><Home key={epoch} openSettings={openSettings} prefsStamp={prefsStamp} /></div>}
-      <Settings open={!!settings} section={settings?.section} onClose={() => setSettings(null)} onChanged={changed} />
+        : <div className="min-h-full"><TopBar onSettings={openSettings} /><Home key={epoch} openSettings={openSettings} prefsStamp={prefsStamp} modelStamp={modelStamp} /></div>}
+      <Settings open={!!settings} section={settings?.section} onClose={() => setSettings(null)} onChanged={changed} onModelsRefreshed={() => setModelStamp((n) => n + 1)} />
     </>
   );
 }

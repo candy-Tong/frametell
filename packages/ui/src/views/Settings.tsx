@@ -12,7 +12,7 @@ import { PreferenceSettings } from './PreferenceSettings';
 // detail beside it (model providers, voices), or a single page — so a new kind of setting is one more entry. On a
 // hosted service only the sections marked `hosted` show: it runs the models and voices itself.
 
-type Ctx = { s: PublicSettings; patch: (p: SettingsPatch) => Promise<void>; models: ModelInfo[]; modelsLoading: boolean; providers: ProviderView[] };
+type Ctx = { s: PublicSettings; patch: (p: SettingsPatch) => Promise<void>; models: ModelInfo[]; modelsLoading: boolean; reloadModels: () => void; providers: ProviderView[] };
 interface Item { id: string; name: string; logo: string; on: boolean }
 interface Section {
   id: string;
@@ -47,7 +47,7 @@ const SECTIONS: Section[] = [
     id: 'models', icon: Boxes, label: 'settings.nav.models',
     list: (c) => ({
       items: [],
-      render: (c2, open, setOpen) => <ProviderList providers={c2.providers} s={c2.s} open={open} onOpen={setOpen} onAddCustom={() => setOpen('+custom')} />,
+      render: (c2, open, setOpen) => <ProviderList providers={c2.providers} s={c2.s} models={c2.models} open={open} onOpen={setOpen} onAddCustom={() => setOpen('+custom')} />,
     }),
     detail: (c, open, setOpen) => {
       if (open === '+custom') return (
@@ -59,7 +59,7 @@ const SECTIONS: Section[] = [
       );
       const p = c.providers.find((x) => x.id === open) ?? c.providers[0];
       return p && (
-        <ProviderDetail key={p.id} p={p} s={c.s} models={c.models} loading={c.modelsLoading} patch={c.patch}
+        <ProviderDetail key={p.id} p={p} s={c.s} models={c.models} loading={c.modelsLoading} reload={c.reloadModels} patch={c.patch}
           onRemoveCustom={p.group === 'custom' ? async () => { await c.patch({ custom: (c.s.custom as { id: string }[]).filter((x) => x.id !== p.id) as never[], keys: { [p.id]: '' } }); setOpen(undefined); } : undefined} />
       );
     },
@@ -329,7 +329,9 @@ function Machine() {
 
 const shown = hosted ? SECTIONS.filter((x) => x.hosted) : SECTIONS;
 
-export function Settings({ open, onClose, onChanged, section: initial }: { open: boolean; onClose: () => void; onChanged?: (p: SettingsPatch) => void; section?: string }) {
+export function Settings({ open, onClose, onChanged, onModelsRefreshed, section: initial }: {
+  open: boolean; onClose: () => void; onChanged?: (p: SettingsPatch) => void; onModelsRefreshed?: () => void; section?: string;
+}) {
   useT();   // re-render on a language change
   const ref = useRef<HTMLDialogElement>(null);
   const settings = useLoad(() => client.settings(), [open]);
@@ -357,7 +359,8 @@ export function Settings({ open, onClose, onChanged, section: initial }: { open:
   ], [catalog.data, s?.custom]);
 
   const sec = shown.find((x) => x.id === section) ?? shown[0];
-  const ctx: Ctx | undefined = s && { s, patch, models: models.data?.models || [], modelsLoading: models.loading, providers };
+  const reloadModels = () => { models.reload(); onModelsRefreshed?.(); };
+  const ctx: Ctx | undefined = s && { s, patch, models: models.data?.models || [], modelsLoading: models.loading, reloadModels, providers };
   const list = ctx && sec.list?.(ctx);
   const cur = opened[sec.id];
   const setCur = (id: string | undefined) => { setOpened((o) => ({ ...o, [sec.id]: id })); setNarrowDetail(!!id); };

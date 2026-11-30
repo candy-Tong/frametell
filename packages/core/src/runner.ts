@@ -162,6 +162,7 @@ async function buildRuntime(meta: ProjectMeta, cfg: Config, research?: boolean):
   const one = (ref: string) => {
     const [provider, ...rest] = ref.split('/');
     const model = catalog.get(provider, rest.join('/'));
+    if (!model && provider === 'magpie') throw new Error(tr(`Magpie 模型 ${rest.join('/')} 不可用。请检查网关和模型 ID`, `Magpie model ${rest.join('/')} is unavailable. Check the gateway and model ID`));
     if (!model) throw new Error(tr(`模型 ${ref} 不可用：检查设置里的 key`, `Model ${ref} is not available: check its key in Settings`));
     const info = catalog.info(model);
     return { model, info, prices: { ...info.cost, currency: info.currency } as Prices };

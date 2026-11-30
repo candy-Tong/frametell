@@ -27,6 +27,11 @@ export interface ProviderSpec {
   compat?: boolean;
 }
 
+export const MAGPIE = {
+  id: 'magpie', site: 'https://usemagpie.ai', name: 'Magpie', group: 'local', blurb: 'Models and routing groups from the Magpie gateway',
+  protocol: 'openai', baseUrl: 'http://127.0.0.1:3425/v1', local: true,
+} satisfies ProviderSpec;
+
 export const PROVIDERS: ProviderSpec[] = [
   { id: 'anthropic', site: 'https://www.anthropic.com', name: 'Claude', group: 'recommended', blurb: 'The Anthropic API', keyUrl: 'https://console.anthropic.com/settings/keys', keyHint: 'sk-ant-…', protocol: 'anthropic', baseUrl: 'https://api.anthropic.com' },
   { id: 'openai', site: 'https://platform.openai.com', name: 'OpenAI', group: 'global', blurb: 'The OpenAI API', keyUrl: 'https://platform.openai.com/api-keys', keyHint: 'sk-…', protocol: 'openai', baseUrl: 'https://api.openai.com/v1' },
@@ -42,6 +47,7 @@ export const PROVIDERS: ProviderSpec[] = [
   { id: 'volcengine-ark', site: 'https://www.volcengine.com/product/ark', name: 'Doubao', group: 'china', blurb: 'Volcengine Ark', keyUrl: 'https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey', keyHint: 'API Key', protocol: 'openai', baseUrl: 'https://ark.cn-beijing.volces.com/api/v3', compat: true },
   { id: 'hunyuan', site: 'https://cloud.tencent.com/product/hunyuan', name: 'Tencent Hunyuan', group: 'china', blurb: 'Tencent Cloud Hunyuan', keyUrl: 'https://console.cloud.tencent.com/hunyuan/api-key', keyHint: 'sk-…', protocol: 'openai', baseUrl: 'https://api.hunyuan.cloud.tencent.com/v1', compat: true },
   { id: 'xiaomi', site: 'https://platform.xiaomimimo.com', name: 'Xiaomi MiMo', group: 'china', blurb: 'Xiaomi MiMo Open Platform', keyUrl: 'https://platform.xiaomimimo.com', keyHint: 'sk-…', protocol: 'openai', baseUrl: 'https://api.xiaomimimo.com/v1' },
+  MAGPIE,
   { id: 'ollama', site: 'https://ollama.com', name: 'Ollama', group: 'local', blurb: 'Open models running on this computer; no key', local: true, protocol: 'openai', baseUrl: 'http://localhost:11434/v1', compat: true },
 ];
 
